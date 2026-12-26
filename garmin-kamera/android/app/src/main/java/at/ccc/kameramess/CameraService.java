@@ -6,6 +6,9 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.hardware.camera2.CameraCharacteristics;
+import android.net.Uri;
 import android.graphics.Bitmap;
 import android.os.Handler;
 import android.os.Looper;
@@ -14,7 +17,11 @@ import android.provider.MediaStore;
 import android.view.OrientationEventListener;
 import android.view.Surface;
 
+import androidx.annotation.OptIn;
+import androidx.camera.camera2.interop.Camera2CameraInfo;
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop;
 import androidx.camera.core.Camera;
+import androidx.camera.core.CameraInfo;
 import androidx.camera.core.CameraSelector;
 import androidx.camera.core.FocusMeteringAction;
 import androidx.camera.core.ImageAnalysis;
@@ -33,6 +40,8 @@ import com.garmin.android.connectiq.IQApp;
 import com.garmin.android.connectiq.IQDevice;
 import com.google.common.util.concurrent.ListenableFuture;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,11 +54,13 @@ public class CameraService extends LifecycleService {
     private static final int[] LONG_SIDE = {64, 80, 112};
     private static final String APP_ID = "7b3e1c52a9d44f0e8c6a2d91f4b7e305";
 
-    static volatile String status = "Gestoppt. 'Start' druecken.";
+    static volatile String status = "Gestoppt. 'Start' drücken.";
     static volatile boolean running;
     static volatile boolean front;
     static volatile boolean color = true;
     static volatile int size = 1;
+    static volatile Uri lastPhoto;
+    private static final long IDLE_STOP_MS = 15 * 60 * 1000L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService analysisThread = Executors.newSingleThreadExecutor();
@@ -70,11 +81,33 @@ public class CameraService extends LifecycleService {
     private int misses;
     private int zoom = 10;
     private int light = 0;
+    private int flash = 0;
+    private boolean torch;
+    private boolean wideLens;
+    private CameraSelector wide;
+    private int shotsLeft;
+    private int shotsSaved;
+
+    private final Runnable idleStop = this::stopSelf;
+
+    static void load(SharedPreferences p) {
+        front = p.getBoolean("front", false);
+        color = p.getBoolean("color", true);
+        size = p.getInt("size", 1);
+    }
+
+    static void save(SharedPreferences p) {
+        p.edit().putBoolean("front", front).putBoolean("color", color).putInt("size", size).apply();
+    }
+
+    private void persist() {
+        save(getSharedPreferences("kamera", MODE_PRIVATE));
+    }
 
     private final Runnable timeout = () -> {
         if (++misses >= 3) {
             watchActive = false;
-            status = "Uhr antwortet nicht. Uhren-App oeffnen.";
+            status = "Uhr antwortet nicht. Uhren-App öffnen.";
         } else {
             requestFrame();
         }
@@ -87,16 +120,21 @@ public class CameraService extends LifecycleService {
         manager.createNotificationChannel(new NotificationChannel("cam", "Kamera", NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class),
                 PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent stop = PendingIntent.getService(this, 1,
+                new Intent(this, CameraService.class).setAction("stop"), PendingIntent.FLAG_IMMUTABLE);
         startForeground(1, new Notification.Builder(this, "cam")
-                .setContentTitle("Garmin Kamera laeuft")
+                .setContentTitle("Garmin Kamera läuft")
                 .setContentText("Antippen zum Einstellen oder Stoppen")
                 .setSmallIcon(android.R.drawable.ic_menu_camera)
                 .setContentIntent(open)
+                .addAction(new Notification.Action.Builder(null, "Stoppen", stop).build())
                 .build());
         running = true;
+        load(getSharedPreferences("kamera", MODE_PRIVATE));
+        handler.postDelayed(idleStop, IDLE_STOP_MS);
         status = "Starte...";
         wakeLock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kamera:dienst");
-        wakeLock.acquire(2 * 60 * 60 * 1000L);
+        wakeLock.acquire(4 * 60 * 60 * 1000L);
 
         orientation = new OrientationEventListener(this) {
             @Override
@@ -118,8 +156,41 @@ public class CameraService extends LifecycleService {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         super.onStartCommand(intent, flags, startId);
-        if (intent != null && "camera".equals(intent.getAction())) startCamera();
+        if (intent != null && "camera".equals(intent.getAction())) switchCamera();
+        if (intent != null && "stop".equals(intent.getAction())) stopSelf();
         return START_NOT_STICKY;
+    }
+
+    private void switchCamera() {
+        wideLens = false;
+        torch = false;
+        zoom = 10;
+        startCamera();
+    }
+
+    /** Eigene Weitwinkel-Kamera suchen, falls die Hauptkamera nicht unter 1x zoomen kann. */
+    @OptIn(markerClass = ExperimentalCamera2Interop.class)
+    private CameraSelector findWide(ProcessCameraProvider provider) {
+        CameraInfo best = null;
+        float main = 0;
+        float shortest = Float.MAX_VALUE;
+        for (CameraInfo info : provider.getAvailableCameraInfos()) {
+            Camera2CameraInfo c = Camera2CameraInfo.from(info);
+            Integer facing = c.getCameraCharacteristic(CameraCharacteristics.LENS_FACING);
+            float[] focal = c.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+            if (facing == null || facing != CameraCharacteristics.LENS_FACING_BACK || focal == null) continue;
+            if (main == 0) main = focal[0];
+            if (focal[0] < shortest) {
+                shortest = focal[0];
+                best = info;
+            }
+        }
+        if (best == null || shortest > main * 0.8f) return null;
+        CameraInfo chosen = best;
+        return new CameraSelector.Builder()
+                .addCameraFilter(list -> list.contains(chosen)
+                        ? Collections.singletonList(chosen) : Collections.<CameraInfo>emptyList())
+                .build();
     }
 
     private void startCamera() {
@@ -138,15 +209,56 @@ public class CameraService extends LifecycleService {
                         .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                         .setTargetRotation(rotation)
                         .build();
-                camera = provider.bindToLifecycle(this,
-                        front ? CameraSelector.DEFAULT_FRONT_CAMERA : CameraSelector.DEFAULT_BACK_CAMERA,
-                        analysis, capture);
-                applyZoom();
+                wide = front ? null : findWide(provider);
+                CameraSelector selector = front ? CameraSelector.DEFAULT_FRONT_CAMERA
+                        : wideLens && wide != null ? wide : CameraSelector.DEFAULT_BACK_CAMERA;
+                camera = provider.bindToLifecycle(this, selector, analysis, capture);
+                if (!wideLens) applyZoom();
                 applyLight();
+                applyFlash();
             } catch (Exception e) {
                 status = "Kamerafehler: " + e.getMessage();
             }
         }, ContextCompat.getMainExecutor(this));
+    }
+
+    private void applyFlash() {
+        if (capture == null || camera == null) return;
+        capture.setFlashMode(flash == 1 ? ImageCapture.FLASH_MODE_AUTO
+                : flash == 2 ? ImageCapture.FLASH_MODE_ON : ImageCapture.FLASH_MODE_OFF);
+        if (camera.getCameraInfo().hasFlashUnit()) {
+            camera.getCameraControl().enableTorch(torch);
+        } else {
+            torch = false;
+        }
+    }
+
+    private float minZoom() {
+        ZoomState state = camera == null ? null : camera.getCameraInfo().getZoomState().getValue();
+        return state == null ? 1f : state.getMinZoomRatio();
+    }
+
+    private List<Integer> zoomSteps() {
+        List<Integer> steps = new ArrayList<>();
+        ZoomState state = camera == null ? null : camera.getCameraInfo().getZoomState().getValue();
+        float max = state == null ? 3f : state.getMaxZoomRatio();
+        if (!wideLens && minZoom() < 0.95f) steps.add(Math.max(6, Math.round(minZoom() * 10)));
+        else if (wide != null) steps.add(6);
+        steps.add(10);
+        if (max >= 2f) steps.add(20);
+        if (max >= 3f) steps.add(30);
+        return steps;
+    }
+
+    private void setZoom(int value) {
+        boolean wantWideLens = value < 10 && wide != null && (wideLens || minZoom() >= 0.95f);
+        zoom = value;
+        if (wantWideLens != wideLens) {
+            wideLens = wantWideLens;
+            startCamera();
+        } else if (!wideLens) {
+            applyZoom();
+        }
     }
 
     private void applyZoom() {
@@ -248,13 +360,28 @@ public class CameraService extends LifecycleService {
         frame.put("d", data);
         frame.put("z", zoom);
         frame.put("b", light);
+        frame.put("zs", zoomSteps());
+        frame.put("f", front ? 1 : 0);
+        frame.put("fl", flash);
+        frame.put("to", torch ? 1 : 0);
+        frame.put("sz", size);
         send(frame);
     }
 
-    private void shoot() {
-        if (capture == null || shooting) return;
+    private void shoot(int count) {
+        if (shooting) return;
         shooting = true;
+        shotsLeft = Math.max(1, Math.min(5, count));
+        shotsSaved = 0;
         handler.removeCallbacks(timeout);
+        takeNext();
+    }
+
+    private void takeNext() {
+        if (capture == null || !running) {
+            finishShot("err");
+            return;
+        }
         ContentValues values = new ContentValues();
         values.put(MediaStore.MediaColumns.DISPLAY_NAME, "garmin_" + System.currentTimeMillis() + ".jpg");
         values.put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg");
@@ -264,7 +391,10 @@ public class CameraService extends LifecycleService {
         capture.takePicture(options, ContextCompat.getMainExecutor(this), new ImageCapture.OnImageSavedCallback() {
             @Override
             public void onImageSaved(ImageCapture.OutputFileResults results) {
-                finishShot("saved");
+                lastPhoto = results.getSavedUri();
+                shotsSaved++;
+                if (--shotsLeft > 0) takeNext();
+                else finishShot("saved");
             }
 
             @Override
@@ -279,6 +409,7 @@ public class CameraService extends LifecycleService {
         shooting = false;
         Map<String, Object> message = new HashMap<>();
         message.put("t", result);
+        message.put("n", shotsSaved);
         send(message);
         handler.postDelayed(this::requestFrame, 700);
     }
@@ -308,7 +439,7 @@ public class CameraService extends LifecycleService {
         try {
             List<IQDevice> devices = ciq.getConnectedDevices();
             if (devices == null || devices.isEmpty()) {
-                status = "Keine Uhr verbunden. Garmin Connect pruefen.";
+                status = "Keine Uhr verbunden. Garmin Connect prüfen.";
                 handler.postDelayed(this::findWatch, 5000);
                 return;
             }
@@ -316,7 +447,7 @@ public class CameraService extends LifecycleService {
             ciq.registerForAppEvents(device, app, (d, a, messages, s) -> handler.post(() -> {
                 for (Object m : messages) onWatch(m);
             }));
-            status = "Bereit. Uhren-App oeffnen.";
+            status = "Bereit. Uhren-App öffnen.";
         } catch (Exception e) {
             status = "Fehler: " + e.getMessage();
             handler.postDelayed(this::findWatch, 5000);
@@ -333,6 +464,8 @@ public class CameraService extends LifecycleService {
         Map<?, ?> m = (Map<?, ?>) message;
         Object type = m.get("t");
         misses = 0;
+        handler.removeCallbacks(idleStop);
+        handler.postDelayed(idleStop, IDLE_STOP_MS);
         if ("hi".equals(type)) {
             watchActive = true;
             status = "Verbunden.";
@@ -345,16 +478,43 @@ public class CameraService extends LifecycleService {
             watchActive = true;
             requestFrame();
         } else if ("shot".equals(type)) {
-            shoot();
+            shoot(number(m, "n"));
         } else if ("zoom".equals(type)) {
-            zoom = number(m, "v");
-            applyZoom();
+            setZoom(number(m, "v"));
         } else if ("light".equals(type)) {
             light = number(m, "v");
             applyLight();
+        } else if ("set".equals(type)) {
+            change(String.valueOf(m.get("k")), number(m, "v"));
         } else if ("focus".equals(type)) {
             focus(number(m, "x") / 1000f, number(m, "y") / 1000f);
         }
+    }
+
+    private void change(String key, int value) {
+        switch (key) {
+            case "cam":
+                front = value == 1;
+                switchCamera();
+                break;
+            case "flash":
+                flash = Math.max(0, Math.min(2, value));
+                applyFlash();
+                break;
+            case "torch":
+                torch = value == 1;
+                applyFlash();
+                break;
+            case "size":
+                size = Math.max(0, Math.min(2, value));
+                break;
+            case "color":
+                color = value == 1;
+                break;
+            default:
+                return;
+        }
+        persist();
     }
 
     private void send(Map<String, Object> message) {
@@ -380,7 +540,7 @@ public class CameraService extends LifecycleService {
         } catch (Exception ignored) {
         }
         analysisThread.shutdown();
-        status = "Gestoppt. 'Start' druecken.";
+        status = "Gestoppt. 'Start' drücken.";
         super.onDestroy();
     }
 }
