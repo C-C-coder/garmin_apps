@@ -1,0 +1,18 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "at.ccc.kameramess"
+    compileSdk 34
+    defaultConfig {
+        applicationId "at.ccc.kameramess"
+        minSdk 26
+        targetSdk 33
+        versionCode 1
+        versionName "0.1"
+    }
+}
+
+dependencies {
+    implementation "com.garmin.connectiq:ciq-companion-app-sdk:2.0.3@aar"
+    implementation "org.jetbrains.kotlin:kotlin-stdlib:1.9.24"
+}

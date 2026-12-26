@@ -1,0 +1,23 @@
+name: Handy-App bauen
+on:
+  push:
+    paths: ["garmin-kamera/android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.7" }
+      # gleicher Testschluessel bei jedem Build, damit Updates sich installieren lassen
+      - uses: actions/cache@v4
+        with: { path: ~/.android/debug.keystore, key: debug-keystore-v1 }
+      - run: gradle :app:assembleDebug --no-daemon
+        working-directory: garmin-kamera/android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kamera-messung-handy
+          path: garmin-kamera/android/app/build/outputs/apk/debug/app-debug.apk
