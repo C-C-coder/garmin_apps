@@ -46,9 +46,9 @@ jobs:
           fi
           mkdir -p out
           docker run --rm --entrypoint bash -v "$PWD:/app" -v "$RUNNER_TEMP:/keys" -w /app/garmin-kamera/watch "$IMAGE" \
-            -c 'monkeyc -e -r -w -f monkey.jungle -o /app/out/kamera-messung.iq -y /keys/developer_key.der'
+            -c 'monkeyc -e -r -w -f monkey.jungle -o /app/out/garmin-kamera.iq -y /keys/developer_key.der'
       - uses: actions/upload-artifact@v4
         with:
-          name: kamera-messung-uhr
+          name: garmin-kamera-uhr
           path: out/*.iq
           if-no-files-found: ignore
