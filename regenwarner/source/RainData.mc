@@ -203,7 +203,7 @@ class RainData {
     }
 
     // Antwort ist bei mehreren Orten eine Liste
-    function onModelRing(code, data) as Void {
+    function onModelRing(code as Number, data as Dictionary or String or Null) as Void {
         if (demo) { _busySince = 0; return; }
         var list = data as Object?;
         var offset = _ring == 0 ? 1 : 0;
@@ -286,8 +286,8 @@ class RainData {
             options(), method(:onModelExtra));
     }
 
-    function onModelExtra(code, data) as Void {
-        if (demo || code != 200 || data == null) { return; }
+    function onModelExtra(code as Number, data as Dictionary or String or Null) as Void {
+        if (demo || code != 200 || !(data instanceof Dictionary)) { return; }
         var c = data["current"];
         var hourly = data["hourly"];
         if (c == null || hourly == null) { return; }
