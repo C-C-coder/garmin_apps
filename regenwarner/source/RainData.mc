@@ -96,7 +96,6 @@ class RainData {
         if (center.size() == 0) { status = "Lade Daten..."; }
         _ring = 0;
         _newGrid = [];
-        requestExtra();
         requestRing();
         WatchUi.requestUpdate();
     }
@@ -156,7 +155,9 @@ class RainData {
                 return;
             }
         }
-        requestOpenMeteo();
+        // GeoSphere deckt nur Oesterreich und Umgebung ab
+        status = code == 400 ? "Nur in Österreich" : "Keine Daten (" + code + ")";
+        done();
     }
 
     private function values(feature) as Array {
@@ -168,60 +169,86 @@ class RainData {
         return out;
     }
 
-    // Ersatz ohne Radar, wenn GeoSphere nicht antwortet oder der Ort ausserhalb liegt
-    private function requestOpenMeteo() as Void {
+    // Seite 3: Nowcast -> C-LAEF -> Open-Meteo, nacheinander
+    private const GEOSPHERE = "https://dataset.api.hub.geosphere.at/v1/timeseries/forecast/";
+    private var _newExtra as Dictionary = {};
+
+    private function here() as String {
+        return "?output_format=geojson&lat_lon=" + _lat.format("%.4f") + "," + _lon.format("%.4f");
+    }
+
+    private function requestExtra() as Void {
+        _newExtra = {};
+        Communications.makeWebRequest(
+            GEOSPHERE + "nowcast-v1-15min-1km" + here()
+                + "&parameters=t2m&parameters=rh2m&parameters=ff&parameters=fx&parameters=dd",
+            null, options(), method(:onNow));
+    }
+
+    private function series(data as Dictionary, name as String) as Array {
+        return data["features"][0]["properties"]["parameters"][name]["data"] as Array;
+    }
+
+    function onNow(code as Number, data as Dictionary or String or Null) as Void {
+        if (demo || code != 200 || !(data instanceof Dictionary)) { return; }
+        var stamps = data["timestamps"] as Array;
+        var i = 0;
+        var now = Time.now().value();
+        while (i < stamps.size() - 1 && parseUtc(stamps[i] as String) <= now) { i++; }
+        _newExtra[:t] = series(data, "t2m")[i];
+        _newExtra[:rh] = series(data, "rh2m")[i];
+        _newExtra[:ff] = series(data, "ff")[i];
+        _newExtra[:fx] = series(data, "fx")[i];
+        _newExtra[:dd] = series(data, "dd")[i];
+        Communications.makeWebRequest(
+            GEOSPHERE + "nwp-v2-1h-1km" + here() + "&parameters=cape&parameters=tp"
+                + "&start=" + utc(now) + "&end=" + utc(now + 4 * 3600),
+            null, options(), method(:onModel));
+    }
+
+    // Gewitterhinweis aus C-LAEF: viel Energie (CAPE) und Niederschlag
+    function onModel(code as Number, data as Dictionary or String or Null) as Void {
+        if (demo) { return; }
+        if (code == 200 && data instanceof Dictionary) {
+            var stamps = data["timestamps"] as Array;
+            var cape = series(data, "cape");
+            var tp = series(data, "tp");
+            var now = Time.now().value();
+            _newExtra[:thunder] = -1;   // -1 = keines in Sicht
+            for (var i = 0; i < stamps.size(); i++) {
+                var ahead = parseUtc(stamps[i] as String) - now;
+                if (ahead < 0 || ahead > 10800 || cape[i] == null || tp[i] == null) { continue; }
+                if (cape[i] >= 1000 && tp[i] >= 0.5) {
+                    _newExtra[:thunder] = ahead / 60;
+                    break;
+                }
+            }
+        }
+        // nur was GeoSphere in diesen Datensaetzen nicht liefert
         Communications.makeWebRequest(
             "https://api.open-meteo.com/v1/forecast",
             {
                 "latitude" => _lat.format("%.4f"),
                 "longitude" => _lon.format("%.4f"),
-                "minutely_15" => "precipitation",
-                "forecast_minutely_15" => SLOTS + 1,
-                "timeformat" => "unixtime"
+                "current" => "visibility,precipitation_probability"
             },
             options(), method(:onOpenMeteo));
     }
 
     function onOpenMeteo(code as Number, data as Dictionary or String or Null) as Void {
-        if (demo) { _busySince = 0; return; }
-        if (code == 200 && data instanceof Dictionary) {
-            var block = data["minutely_15"] as Dictionary?;
-            if (block != null) {
-                var raw = block["precipitation"] as Array;
-                var vals = [];
-                for (var i = 0; i < raw.size(); i++) {
-                    vals.add(raw[i] == null ? 0.0 : raw[i].toFloat());
-                }
-                store(block["time"] as Array, vals, [], "Open-Meteo");
-                return;
-            }
-        }
-        status = "Keine Daten (" + code + ")";
-        done();
-    }
-
-    private function requestExtra() as Void {
-        var vars = "weather_code,cape,precipitation_probability";
-        Communications.makeWebRequest(
-            "https://api.open-meteo.com/v1/forecast",
-            {
-                "latitude" => _lat.format("%.4f"),
-                "longitude" => _lon.format("%.4f"),
-                "current" => "temperature_2m,apparent_temperature,wind_speed_10m,wind_gusts_10m,"
-                    + "wind_direction_10m,visibility," + vars,
-                "hourly" => vars,
-                "forecast_hours" => 4,
-                "timeformat" => "unixtime"
-            },
-            options(), method(:onExtra));
-    }
-
-    function onExtra(code as Number, data as Dictionary or String or Null) as Void {
         if (demo) { return; }
         if (code == 200 && data instanceof Dictionary && data["current"] != null) {
-            extra = data as Dictionary;
-            WatchUi.requestUpdate();
+            _newExtra[:vis] = data["current"]["visibility"];
+            _newExtra[:prob] = data["current"]["precipitation_probability"];
         }
+        extra = _newExtra;
+        WatchUi.requestUpdate();
+    }
+
+    private function utc(epoch as Number) as String {
+        var g = Time.Gregorian.utcInfo(new Time.Moment(epoch), Time.FORMAT_SHORT);
+        return g.year + "-" + (g.month as Number).format("%02d") + "-" + g.day.format("%02d")
+            + "T" + g.hour.format("%02d") + ":00";
     }
 
     private function store(t as Array, c as Array, g as Array, src as String) as Void {
@@ -234,6 +261,7 @@ class RainData {
         status = "";
         warnIfNeeded();
         done();
+        if (!demo) { requestExtra(); }
     }
 
     private function done() as Void {

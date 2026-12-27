@@ -145,7 +145,7 @@ class RainView extends WatchUi.View {
         var unit = (cx * 0.90) / (RINGS + 0.5);   // Pixel je Ring (5 km)
         var slot = _data.firstSlot() + _step;
         if (_data.grid.size() < RINGS || slot >= _data.times.size()) {
-            var msg = _data.status.equals("") ? "Radar nur mit GeoSphere" : _data.status;
+            var msg = _data.status.equals("") ? "Keine Radardaten" : _data.status;
             text(dc, cy, Graphics.FONT_XTINY, msg, Graphics.COLOR_WHITE);
             return;
         }
@@ -185,55 +185,46 @@ class RainView extends WatchUi.View {
     // Seite 3: weitere Daten am Standort
     private function drawWeather(dc as Graphics.Dc) as Void {
         var h = dc.getHeight();
-        var extra = _data.extra;
-        if (extra == null) {
+        var x = _data.extra;
+        if (x == null) {
             var msg = _data.demo ? "Im Test leer" : "Lade Wetterdaten...";
             text(dc, h / 2, Graphics.FONT_XTINY, msg, Graphics.COLOR_WHITE);
             return;
         }
-        var c = extra["current"] as Dictionary;
-        var dir = c["wind_direction_10m"];
-        var from = dir == null ? "" : " " + COMPASS[((dir + 11.25) / 22.5).toNumber() % DIRS];
-        var vis = c["visibility"];
+        var wind = x[:ff] == null ? null : x[:ff] * 3.6;
+        var gust = x[:fx] == null ? null : x[:fx] * 3.6;
+        var from = x[:dd] == null ? "" : " " + COMPASS[((x[:dd] + 11.25) / 22.5).toNumber() % DIRS];
+        var vis = x[:vis];
         var visText = vis == null ? "--" : (vis < 1000 ? vis.format("%.0f") + " m" : (vis / 1000.0).format("%.0f") + " km");
 
-        text(dc, h * 0.17, Graphics.FONT_SMALL, fmt(c["temperature_2m"]) + "°C", Graphics.COLOR_WHITE);
-        text(dc, h * 0.29, Graphics.FONT_XTINY, "gefühlt " + fmt(c["apparent_temperature"]) + "°C", Graphics.COLOR_LT_GRAY);
-        text(dc, h * 0.40, Graphics.FONT_XTINY, "Wind " + fmt(c["wind_speed_10m"]) + " km/h" + from, Graphics.COLOR_WHITE);
-        text(dc, h * 0.50, Graphics.FONT_XTINY, "Böen " + fmt(c["wind_gusts_10m"]) + " km/h", Graphics.COLOR_WHITE);
-        text(dc, h * 0.60, Graphics.FONT_XTINY, "Regenrisiko " + fmt(c["precipitation_probability"]) + " %", Graphics.COLOR_WHITE);
-        text(dc, h * 0.70, Graphics.FONT_XTINY, "Sicht " + visText, Graphics.COLOR_WHITE);
-        var t = thunder(extra);
-        text(dc, h * 0.82, Graphics.FONT_XTINY, t == null ? "Gewitter: nein (3h)" : t,
-            t == null ? Graphics.COLOR_LT_GRAY : Graphics.COLOR_RED);
+        text(dc, h * 0.15, Graphics.FONT_SMALL, fmt(x[:t]) + "°C", Graphics.COLOR_WHITE);
+        text(dc, h * 0.26, Graphics.FONT_XTINY, "gefühlt " + fmt(feels(x[:t], x[:rh], wind)) + "°C", Graphics.COLOR_LT_GRAY);
+        text(dc, h * 0.36, Graphics.FONT_XTINY, "Wind " + fmt(wind) + " km/h" + from, Graphics.COLOR_WHITE);
+        text(dc, h * 0.46, Graphics.FONT_XTINY, "Böen " + fmt(gust) + " km/h", Graphics.COLOR_WHITE);
+        text(dc, h * 0.56, Graphics.FONT_XTINY, "Regenrisiko " + fmt(x[:prob]) + " %", Graphics.COLOR_WHITE);
+        text(dc, h * 0.66, Graphics.FONT_XTINY, "Sicht " + visText, Graphics.COLOR_WHITE);
+        var t = x[:thunder];
+        var storm = t == null ? "Gewitter: --" : (t < 0 ? "Gewitter: nein (3h)" : "Gewitter in " + t + "'");
+        text(dc, h * 0.77, Graphics.FONT_XTINY, storm,
+            t != null && t >= 0 ? Graphics.COLOR_RED : Graphics.COLOR_LT_GRAY);
+        text(dc, h * 0.88, Graphics.FONT_XTINY, "GeoSphere, Open-Meteo", Graphics.COLOR_DK_GRAY);
     }
 
     private function fmt(v) as String {
         return v == null ? "--" : v.format("%.0f");
     }
 
-    private function isThunder(code, cape, prob) as Boolean {
-        if (code != null && code >= 95) { return true; }
-        return cape != null && prob != null && cape >= 1000 && prob >= 30;
-    }
-
-    // gleiche Schwellen wie in der Wetter-App; Modellprognose, keine amtliche Warnung
-    private function thunder(extra as Dictionary) as String? {
-        var c = extra["current"] as Dictionary;
-        if (isThunder(c["weather_code"], c["cape"], c["precipitation_probability"])) {
-            return "GEWITTER jetzt!";
+    // kalt: Windchill wie in der Wetter-App, warm: mit Luftfeuchte (Steadman)
+    private function feels(t, rh, wind) {
+        if (t == null || wind == null) { return null; }
+        if (t <= 10 && wind >= 4.8) {
+            var p = Math.pow(wind, 0.16);
+            return 13.12 + 0.6215 * t - 11.37 * p + 0.3965 * t * p;
         }
-        var hourly = extra["hourly"] as Dictionary?;
-        if (hourly == null) { return null; }
-        var t = hourly["time"] as Array;
-        var now = Time.now().value();
-        for (var i = 0; i < t.size(); i++) {
-            var ahead = t[i] - now;
-            if (ahead <= 0 || ahead > 10800) { continue; }
-            if (isThunder(hourly["weather_code"][i], hourly["cape"][i], hourly["precipitation_probability"][i])) {
-                return "Gewitter in " + (ahead / 60) + "'";
-            }
+        if (t >= 20 && rh != null) {
+            var e = rh / 100.0 * 6.105 * Math.pow(Math.E, 17.27 * t / (237.7 + t));
+            return t + 0.33 * e - 0.7 * wind / 3.6 - 4.0;
         }
-        return null;
+        return t;
     }
 }
