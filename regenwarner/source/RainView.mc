@@ -200,17 +200,22 @@ class RainView extends WatchUi.View {
         var vis = x[:vis];
         var visText = vis == null ? "--" : (vis < 1000 ? vis.format("%.0f") + " m" : (vis / 1000.0).format("%.0f") + " km");
 
-        text(dc, h * 0.15, Graphics.FONT_SMALL, fmt(x[:t]) + "°C", Graphics.COLOR_WHITE);
-        text(dc, h * 0.26, Graphics.FONT_XTINY, "gefühlt " + fmt(feels(x[:t], x[:rh], wind)) + "°C", Graphics.COLOR_LT_GRAY);
-        text(dc, h * 0.36, Graphics.FONT_XTINY, "Wind " + fmt(wind) + " km/h" + from, Graphics.COLOR_WHITE);
-        text(dc, h * 0.46, Graphics.FONT_XTINY, "Böen " + fmt(gust) + " km/h", Graphics.COLOR_WHITE);
-        text(dc, h * 0.56, Graphics.FONT_XTINY, "Regenrisiko " + fmt(x[:prob]) + " %", Graphics.COLOR_WHITE);
-        text(dc, h * 0.66, Graphics.FONT_XTINY, "Sicht " + visText, Graphics.COLOR_WHITE);
+        text(dc, h * 0.13, Graphics.FONT_SMALL, fmt(x[:t]) + "°C", Graphics.COLOR_WHITE);
+        text(dc, h * 0.23, Graphics.FONT_XTINY, "gefühlt " + fmt(feels(x[:t], x[:rh], wind)) + "°C", Graphics.COLOR_LT_GRAY);
+        text(dc, h * 0.33, Graphics.FONT_XTINY, "Wind " + fmt(wind) + " km/h" + from, Graphics.COLOR_WHITE);
+        text(dc, h * 0.42, Graphics.FONT_XTINY, "Böen " + fmt(gust) + " km/h", Graphics.COLOR_WHITE);
+        text(dc, h * 0.51, Graphics.FONT_XTINY, "Regenrisiko " + fmt(x[:prob]) + " %", Graphics.COLOR_WHITE);
+        text(dc, h * 0.60, Graphics.FONT_XTINY, "Sicht " + visText, Graphics.COLOR_WHITE);
         var t = x[:thunder];
         var storm = t == null ? "Gewitter: --" : (t < 0 ? "Gewitter: nein (3h)" : "Gewitter in " + t + "'");
-        text(dc, h * 0.77, Graphics.FONT_XTINY, storm,
+        text(dc, h * 0.70, Graphics.FONT_XTINY, storm,
             t != null && t >= 0 ? Graphics.COLOR_RED : Graphics.COLOR_LT_GRAY);
-        text(dc, h * 0.88, Graphics.FONT_XTINY, x[:src] == null ? "GeoSphere, Open-Meteo" : x[:src], Graphics.COLOR_DK_GRAY);
+        if (x[:src] == null) {
+            text(dc, h * 0.80, Graphics.FONT_XTINY, "GeoSphere", Graphics.COLOR_DK_GRAY);
+            text(dc, h * 0.88, Graphics.FONT_XTINY, "Open-Meteo", Graphics.COLOR_DK_GRAY);
+        } else {
+            text(dc, h * 0.84, Graphics.FONT_XTINY, x[:src], Graphics.COLOR_DK_GRAY);
+        }
     }
 
     private function fmt(v) as String {

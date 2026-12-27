@@ -25,6 +25,7 @@ class RainData {
     var source as String = "";
     var updated as String = "";
     var demo as Boolean = false;
+    var forceModel as Boolean = false;   // nur zum Testen des Fallbacks
 
     private var _timer as Timer.Timer = new Timer.Timer();
     private var _lat as Double = 0.0d;
@@ -98,8 +99,38 @@ class RainData {
         _ring = 0;
         _om = false;
         _newGrid = [];
-        requestRing();
+        if (forceModel) {
+            startOpenMeteo();
+        } else {
+            requestRing();
+        }
         WatchUi.requestUpdate();
+    }
+
+    // alles verwerfen, auch laufende Abfragen
+    private function reset() as Void {
+        Communications.cancelAllRequests();
+        _warned = false;
+        times = [];
+        center = [];
+        grid = [];
+        extra = null;
+        source = "";
+        status = "Suche GPS...";
+        _busySince = 0;
+        _again = false;
+    }
+
+    function toggleModel() as Void {
+        forceModel = !forceModel;
+        demo = false;
+        reset();
+        refresh();
+    }
+
+    // Standort [lat, lon] fuer die Karte
+    function position() as Array? {
+        return _hasPos ? [_lat, _lon] : null;
     }
 
     private function options() as Dictionary {
@@ -515,14 +546,7 @@ class RainData {
     // Testmodus: Regenfront aus Westen, 30 km/h
     function toggleDemo() as Void {
         demo = !demo;
-        _warned = false;
-        times = [];
-        center = [];
-        grid = [];
-        extra = null;
-        source = "";
-        status = "Suche GPS...";
-        _busySince = 0;
+        reset();
         if (!demo) {
             refresh();
             return;
