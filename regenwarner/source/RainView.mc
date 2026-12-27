@@ -1,225 +1,214 @@
-import Toybox.WatchUi;
 import Toybox.Graphics;
-import Toybox.Position;
-import Toybox.Activity;
-import Toybox.Communications;
-import Toybox.Attention;
-import Toybox.Timer;
-import Toybox.Time;
 import Toybox.Lang;
-import Toybox.System;
+import Toybox.Math;
+import Toybox.Time;
+import Toybox.WatchUi;
 
-const SLOTS = 12;          // 12 x 15 min = 3 h
-const WET = 0.1;           // mm je 15 min, ab hier "Regen"
-const WARN_MIN = 60;       // vibrieren, wenn Regen innerhalb dieser Zeit
+const PAGES = 3;
+const COMPASS = ["N", "NNO", "NO", "ONO", "O", "OSO", "SO", "SSO",
+                 "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
 
 class RainView extends WatchUi.View {
-    private var _timer as Timer.Timer = new Timer.Timer();
-    private var _rain as Array<Float> = [] as Array<Float>;
-    private var _times as Array<Number> = [] as Array<Number>; // Ende je Intervall
-    private var _status as String = "Suche GPS...";
-    private var _source as String = "";
-    private var _updated as String = "";
-    private var _lat as Double = 0.0d;
-    private var _lon as Double = 0.0d;
-    private var _warned as Boolean = false;
+    var page as Number = 0;
+    private var _step as Number = 0;   // Radar: Intervalle in der Zukunft
+    private var _data as RainData;
 
-    function initialize() { View.initialize(); }
-
-    function onShow() as Void {
-        refresh();
-        _timer.start(method(:refresh), 300000, true);
+    function initialize(data as RainData) {
+        View.initialize();
+        _data = data;
     }
 
-    function onHide() as Void {
-        _timer.stop();
-        Position.enableLocationEvents(Position.LOCATION_DISABLE, method(:onPosition));
-    }
+    function onShow() as Void { _data.start(); }
+    function onHide() as Void { _data.stop(); }
 
-    function refresh() as Void {
-        if (_rain.size() == 0) { _status = "Suche GPS..."; }
-        // sofort mit der letzten bekannten Position laden ...
-        var last = Position.getInfo();
-        if (last.position != null && last.accuracy != Position.QUALITY_NOT_AVAILABLE) {
-            useLocation(last.position as Position.Location);
-        } else {
-            var act = Activity.getActivityInfo();
-            if (act != null && act.currentLocation != null) {
-                useLocation(act.currentLocation as Position.Location);
-            }
-        }
-        // ... und auf einen frischen GPS-Fix warten
-        Position.enableLocationEvents(Position.LOCATION_CONTINUOUS, method(:onPosition));
+    function turn(by as Number) as Void {
+        page = (page + by + PAGES) % PAGES;
+        _step = 0;
         WatchUi.requestUpdate();
     }
 
-    function onPosition(info as Position.Info) as Void {
-        if (info.position == null || info.accuracy < Position.QUALITY_POOR) { return; }
-        Position.enableLocationEvents(Position.LOCATION_DISABLE, method(:onPosition));
-        useLocation(info.position as Position.Location);
-    }
-
-    private function useLocation(location as Position.Location) as Void {
-        var deg = location.toDegrees();
-        // 180/180 = Uhr hat noch keine Position
-        if (deg[0] > 90 || deg[0] < -90 || deg[1] >= 180 || deg[1] <= -180) { return; }
-        _lat = deg[0];
-        _lon = deg[1];
-        if (_rain.size() == 0) { _status = "Lade Daten..."; }
+    function stepTime() as Void {
+        _step++;
+        if (_data.firstSlot() + _step >= _data.times.size()) { _step = 0; }
         WatchUi.requestUpdate();
-        requestGeoSphere();
-    }
-
-    private function options() as Dictionary {
-        return {
-            :method => Communications.HTTP_REQUEST_METHOD_GET,
-            :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
-        };
-    }
-
-    private function requestGeoSphere() as Void {
-        Communications.makeWebRequest(
-            "https://dataset.api.hub.geosphere.at/v1/timeseries/forecast/nowcast-v1-15min-1km",
-            {
-                "parameters" => "rr",
-                "lat_lon" => _lat.format("%.4f") + "," + _lon.format("%.4f"),
-                "output_format" => "geojson"
-            },
-            options(), method(:onGeoSphere));
-    }
-
-    // Ersatz, wenn GeoSphere nicht antwortet oder der Ort ausserhalb liegt
-    private function requestOpenMeteo() as Void {
-        Communications.makeWebRequest(
-            "https://api.open-meteo.com/v1/forecast",
-            {
-                "latitude" => _lat.format("%.4f"),
-                "longitude" => _lon.format("%.4f"),
-                "minutely_15" => "precipitation",
-                "forecast_minutely_15" => SLOTS + 1,
-                "timeformat" => "unixtime"
-            },
-            options(), method(:onOpenMeteo));
-    }
-
-    function onGeoSphere(code as Number, data as Dictionary or String or Null) as Void {
-        if (code == 200 && data instanceof Dictionary) {
-            var stamps = data["timestamps"] as Array?;
-            var features = data["features"] as Array?;
-            if (stamps != null && features != null && features.size() > 0) {
-                var values = features[0]["properties"]["parameters"]["rr"]["data"] as Array;
-                var times = [] as Array<Number>;
-                for (var i = 0; i < stamps.size(); i++) {
-                    times.add(parseUtc(stamps[i] as String));
-                }
-                if (store(times, values, "GeoSphere")) { return; }
-            }
-        }
-        requestOpenMeteo();
-    }
-
-    function onOpenMeteo(code as Number, data as Dictionary or String or Null) as Void {
-        if (code == 200 && data instanceof Dictionary) {
-            var block = data["minutely_15"] as Dictionary?;
-            if (block != null && store(block["time"] as Array, block["precipitation"] as Array, "Open-Meteo")) {
-                return;
-            }
-        }
-        _status = "Keine Daten (" + code + ")";
-        WatchUi.requestUpdate();
-    }
-
-    // "2026-12-27T08:30+00:00" (UTC) -> Unix-Sekunden
-    private function parseUtc(s as String) as Number {
-        return Time.Gregorian.moment({
-            :year => s.substring(0, 4).toNumber(),
-            :month => s.substring(5, 7).toNumber(),
-            :day => s.substring(8, 10).toNumber(),
-            :hour => s.substring(11, 13).toNumber(),
-            :minute => s.substring(14, 16).toNumber()
-        }).value();
-    }
-
-    // uebernimmt nur Intervalle, die noch nicht vorbei sind
-    private function store(times as Array, values as Array, source as String) as Boolean {
-        var now = Time.now().value();
-        var t = [] as Array<Number>;
-        var r = [] as Array<Float>;
-        for (var i = 0; i < times.size() && i < values.size() && r.size() < SLOTS; i++) {
-            if (times[i] > now && values[i] != null) {
-                t.add(times[i] as Number);
-                r.add(values[i].toFloat());
-            }
-        }
-        if (r.size() == 0) { return false; }
-        _times = t;
-        _rain = r;
-        _source = source;
-        var c = System.getClockTime();
-        _updated = c.hour.format("%02d") + ":" + c.min.format("%02d");
-        _status = "";
-        warnIfNeeded();
-        WatchUi.requestUpdate();
-        return true;
-    }
-
-    private function minutesUntilRain() as Number? {
-        var now = Time.now().value();
-        for (var i = 0; i < _rain.size(); i++) {
-            if (_times[i] > now && _rain[i] >= WET) {
-                var m = (_times[i] - 900 - now) / 60;
-                return m > 0 ? m : 0;
-            }
-        }
-        return null;
-    }
-
-    private function warnIfNeeded() as Void {
-        var m = minutesUntilRain();
-        var soon = m != null && m <= WARN_MIN;
-        if (soon && !_warned && (Attention has :vibrate)) {
-            Attention.vibrate([
-                new Attention.VibeProfile(100, 600),
-                new Attention.VibeProfile(0, 300),
-                new Attention.VibeProfile(100, 600)
-            ]);
-        }
-        _warned = soon;
     }
 
     function onUpdate(dc as Graphics.Dc) as Void {
-        var w = dc.getWidth();
-        var h = dc.getHeight();
-        var center = Graphics.TEXT_JUSTIFY_CENTER;
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_BLACK);
         dc.clear();
+        if (page == 0) {
+            drawForecast(dc);
+        } else if (page == 1) {
+            drawRadar(dc);
+        } else {
+            drawWeather(dc);
+        }
+        drawDots(dc);
+    }
 
-        if (_rain.size() == 0) {
-            dc.drawText(w / 2, h / 2, Graphics.FONT_SMALL, _status, center);
+    private function text(dc as Graphics.Dc, y, font, s as String, color) as Void {
+        dc.setColor(color, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(dc.getWidth() / 2, y, font, s,
+            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+    }
+
+    private function drawDots(dc as Graphics.Dc) as Void {
+        for (var i = 0; i < PAGES; i++) {
+            dc.setColor(i == page ? Graphics.COLOR_WHITE : Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
+            dc.fillCircle(dc.getWidth() * 0.04, dc.getHeight() / 2 + (i - 1) * 18, 5);
+        }
+    }
+
+    // Seite 1: wann kommt Regen
+    private function drawForecast(dc as Graphics.Dc) as Void {
+        var w = dc.getWidth();
+        var h = dc.getHeight();
+        var first = _data.firstSlot();
+        if (_data.center.size() <= first) {
+            text(dc, h / 2, Graphics.FONT_SMALL, _data.status, Graphics.COLOR_WHITE);
             return;
         }
+        var m = _data.minutesUntilRain();
+        var front = _data.front();
+        var head = "Trocken";
+        if (m != null) {
+            head = m == 0 ? "Regen jetzt" : "Regen in " + m + "'";
+        } else if (front != null) {
+            head = "Front in " + front[:min] + "'";
+        }
+        text(dc, h * 0.15, Graphics.FONT_MEDIUM, head, Graphics.COLOR_WHITE);
 
-        var m = minutesUntilRain();
-        var head = m == null ? "Trocken" : (m == 0 ? "Regen jetzt" : "Regen in " + m + "'");
-        dc.drawText(w / 2, h * 0.18, Graphics.FONT_MEDIUM, head, center);
+        if (front != null) {
+            text(dc, h * 0.26, Graphics.FONT_XTINY,
+                "Front aus " + COMPASS[front[:dir]] + ", ~" + front[:speed] + " km/h", Graphics.COLOR_YELLOW);
+        } else if (_data.grid.size() > 0) {
+            var near = _data.nearestRain();
+            var info = near == null ? "20 km Umkreis trocken"
+                : "Regen " + near[:km] + " km " + COMPASS[near[:dir]];
+            text(dc, h * 0.26, Graphics.FONT_XTINY, info, Graphics.COLOR_LT_GRAY);
+        }
 
         var left = w * 0.14;
         var step = w * 0.72 / SLOTS;
-        var base = h * 0.68;
+        var base = h * 0.66;
         var maxH = h * 0.30;
-        dc.setColor(Graphics.COLOR_BLUE, Graphics.COLOR_TRANSPARENT);
-        for (var i = 0; i < _rain.size(); i++) {
-            var bar = _rain[i] / 2.0 * maxH;   // volle Hoehe = 2 mm je 15 min
+        for (var i = first; i < _data.center.size() && i - first < SLOTS; i++) {
+            var v = _data.center[i];
+            if (v < WET) { continue; }
+            var bar = v / 2.0 * maxH;
             if (bar > maxH) { bar = maxH; }
-            if (_rain[i] >= WET && bar < 3) { bar = 3; }
-            dc.fillRectangle(left + i * step, base - bar, step - 2, bar);
+            if (bar < 3) { bar = 3; }
+            dc.setColor(rainColor(v), Graphics.COLOR_TRANSPARENT);
+            dc.fillRectangle(left + (i - first) * step, base - bar, step - 2, bar);
         }
         dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
         dc.drawLine(left, base, left + SLOTS * step, base);
         dc.drawText(left, base, Graphics.FONT_XTINY, "jetzt", Graphics.TEXT_JUSTIFY_LEFT);
         dc.drawText(left + SLOTS * step, base, Graphics.FONT_XTINY, "+3h", Graphics.TEXT_JUSTIFY_RIGHT);
-        var foot = _status.equals("") ? "Stand " + _updated : _status;
-        dc.drawText(w / 2, h * 0.77, Graphics.FONT_XTINY, foot, center);
-        dc.drawText(w / 2, h * 0.85, Graphics.FONT_XTINY, _source, center);
+        var foot = _data.status.equals("") ? "Stand " + _data.updated : _data.status;
+        text(dc, h * 0.80, Graphics.FONT_XTINY, foot, Graphics.COLOR_LT_GRAY);
+        text(dc, h * 0.89, Graphics.FONT_XTINY, _data.source, Graphics.COLOR_LT_GRAY);
+    }
+
+    private function rainColor(v) {
+        if (v < 0.2) { return 0x55FFFF; }
+        if (v < 1.0) { return 0x0055FF; }
+        if (v < 2.5) { return 0xFFFF00; }
+        return 0xFF0000;
+    }
+
+    // Seite 2: Radar, Norden oben, Radius 20 km
+    private function drawRadar(dc as Graphics.Dc) as Void {
+        var cx = dc.getWidth() / 2;
+        var cy = dc.getHeight() / 2;
+        var unit = (cx * 0.90) / (RINGS + 0.5);   // Pixel je Ring (5 km)
+        var slot = _data.firstSlot() + _step;
+        if (_data.grid.size() < RINGS || slot >= _data.times.size()) {
+            var msg = _data.status.equals("") ? "Radar nur mit GeoSphere" : _data.status;
+            text(dc, cy, Graphics.FONT_XTINY, msg, Graphics.COLOR_WHITE);
+            return;
+        }
+        dc.setPenWidth(unit.toNumber() + 1);
+        for (var r = 0; r < RINGS; r++) {
+            for (var d = 0; d < DIRS; d++) {
+                var vals = _data.grid[r][d] as Array;
+                if (slot >= vals.size() || vals[slot] < WET) { continue; }
+                var mid = 90.0 - d * 360.0 / DIRS + 360.0;
+                dc.setColor(rainColor(vals[slot]), Graphics.COLOR_TRANSPARENT);
+                dc.drawArc(cx, cy, (r + 1) * unit, Graphics.ARC_CLOCKWISE,
+                    (mid + 12).toNumber() % 360, (mid - 12).toNumber() % 360);
+            }
+        }
+        if (slot < _data.center.size() && _data.center[slot] >= WET) {
+            dc.setColor(rainColor(_data.center[slot]), Graphics.COLOR_TRANSPARENT);
+            dc.fillCircle(cx, cy, unit * 0.5);
+        }
+        dc.setPenWidth(1);
+        dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.drawCircle(cx, cy, 2 * unit);   // 10 km
+        dc.drawCircle(cx, cy, 4 * unit);   // 20 km
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        dc.fillCircle(cx, cy, 5);
+        text(dc, cy - 4 * unit, Graphics.FONT_XTINY, "N", Graphics.COLOR_WHITE);
+
+        var min = (_data.times[slot] - 900 - Time.now().value()) / 60;
+        var label = _step == 0 ? "jetzt" : "+" + min + "'";
+        if (_data.demo) { label = "TEST " + label; }
+        text(dc, cy + 2 * unit, Graphics.FONT_XTINY, label, Graphics.COLOR_WHITE);
+    }
+
+    // Seite 3: weitere Daten am Standort
+    private function drawWeather(dc as Graphics.Dc) as Void {
+        var h = dc.getHeight();
+        var extra = _data.extra;
+        if (extra == null) {
+            var msg = _data.demo ? "Im Test leer" : "Lade Wetterdaten...";
+            text(dc, h / 2, Graphics.FONT_XTINY, msg, Graphics.COLOR_WHITE);
+            return;
+        }
+        var c = extra["current"] as Dictionary;
+        var dir = c["wind_direction_10m"];
+        var from = dir == null ? "" : " " + COMPASS[((dir + 11.25) / 22.5).toNumber() % DIRS];
+        var vis = c["visibility"];
+        var visText = vis == null ? "--" : (vis < 1000 ? vis.format("%.0f") + " m" : (vis / 1000.0).format("%.0f") + " km");
+
+        text(dc, h * 0.17, Graphics.FONT_SMALL, fmt(c["temperature_2m"]) + "°C", Graphics.COLOR_WHITE);
+        text(dc, h * 0.29, Graphics.FONT_XTINY, "gefühlt " + fmt(c["apparent_temperature"]) + "°C", Graphics.COLOR_LT_GRAY);
+        text(dc, h * 0.40, Graphics.FONT_XTINY, "Wind " + fmt(c["wind_speed_10m"]) + " km/h" + from, Graphics.COLOR_WHITE);
+        text(dc, h * 0.50, Graphics.FONT_XTINY, "Böen " + fmt(c["wind_gusts_10m"]) + " km/h", Graphics.COLOR_WHITE);
+        text(dc, h * 0.60, Graphics.FONT_XTINY, "Regenrisiko " + fmt(c["precipitation_probability"]) + " %", Graphics.COLOR_WHITE);
+        text(dc, h * 0.70, Graphics.FONT_XTINY, "Sicht " + visText, Graphics.COLOR_WHITE);
+        var t = thunder(extra);
+        text(dc, h * 0.82, Graphics.FONT_XTINY, t == null ? "Gewitter: nein (3h)" : t,
+            t == null ? Graphics.COLOR_LT_GRAY : Graphics.COLOR_RED);
+    }
+
+    private function fmt(v) as String {
+        return v == null ? "--" : v.format("%.0f");
+    }
+
+    private function isThunder(code, cape, prob) as Boolean {
+        if (code != null && code >= 95) { return true; }
+        return cape != null && prob != null && cape >= 1000 && prob >= 30;
+    }
+
+    // gleiche Schwellen wie in der Wetter-App; Modellprognose, keine amtliche Warnung
+    private function thunder(extra as Dictionary) as String? {
+        var c = extra["current"] as Dictionary;
+        if (isThunder(c["weather_code"], c["cape"], c["precipitation_probability"])) {
+            return "GEWITTER jetzt!";
+        }
+        var hourly = extra["hourly"] as Dictionary?;
+        if (hourly == null) { return null; }
+        var t = hourly["time"] as Array;
+        var now = Time.now().value();
+        for (var i = 0; i < t.size(); i++) {
+            var ahead = t[i] - now;
+            if (ahead <= 0 || ahead > 10800) { continue; }
+            if (isThunder(hourly["weather_code"][i], hourly["cape"][i], hourly["precipitation_probability"][i])) {
+                return "Gewitter in " + (ahead / 60) + "'";
+            }
+        }
+        return null;
     }
 }
