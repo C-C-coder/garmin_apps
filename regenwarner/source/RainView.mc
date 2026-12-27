@@ -179,6 +179,9 @@ class RainView extends WatchUi.View {
         var min = (_data.times[slot] - 900 - Time.now().value()) / 60;
         var label = _step == 0 ? "jetzt" : "+" + min + "'";
         if (_data.demo) { label = "TEST " + label; }
+        if (!_data.demo && !_data.source.equals("GeoSphere")) {
+            text(dc, cy + 3 * unit, Graphics.FONT_XTINY, _data.source, Graphics.COLOR_YELLOW);
+        }
         text(dc, cy + 2 * unit, Graphics.FONT_XTINY, label, Graphics.COLOR_WHITE);
     }
 
@@ -207,7 +210,7 @@ class RainView extends WatchUi.View {
         var storm = t == null ? "Gewitter: --" : (t < 0 ? "Gewitter: nein (3h)" : "Gewitter in " + t + "'");
         text(dc, h * 0.77, Graphics.FONT_XTINY, storm,
             t != null && t >= 0 ? Graphics.COLOR_RED : Graphics.COLOR_LT_GRAY);
-        text(dc, h * 0.88, Graphics.FONT_XTINY, "GeoSphere, Open-Meteo", Graphics.COLOR_DK_GRAY);
+        text(dc, h * 0.88, Graphics.FONT_XTINY, x[:src] == null ? "GeoSphere, Open-Meteo" : x[:src], Graphics.COLOR_DK_GRAY);
     }
 
     private function fmt(v) as String {

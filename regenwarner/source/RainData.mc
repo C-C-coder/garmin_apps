@@ -33,6 +33,7 @@ class RainData {
     private var _busySince as Number = 0;   // 0 = keine Abfrage offen
     private var _again as Boolean = false;
     private var _ring as Number = 0;
+    private var _om as Boolean = false;    // Fallback Open-Meteo aktiv
     private var _newTimes as Array = [];
     private var _newCenter as Array = [];
     private var _newGrid as Array = [];
@@ -95,6 +96,7 @@ class RainData {
         _again = false;
         if (center.size() == 0) { status = "Lade Daten..."; }
         _ring = 0;
+        _om = false;
         _newGrid = [];
         requestRing();
         WatchUi.requestUpdate();
@@ -133,7 +135,7 @@ class RainData {
         if (code == 200 && data instanceof Dictionary) {
             var stamps = data["timestamps"] as Array?;
             var features = data["features"] as Array?;
-            if (stamps != null && features != null && features.size() >= DIRS + offset) {
+            if (stamps != null && features != null && features.size() >= DIRS + offset && covered(features)) {
                 if (_ring == 0) {
                     _newTimes = [];
                     for (var i = 0; i < stamps.size(); i++) {
@@ -155,9 +157,88 @@ class RainData {
                 return;
             }
         }
-        // GeoSphere deckt nur Oesterreich und Umgebung ab
-        status = code == 400 ? "Außerhalb GeoSphere" : "Keine Daten (" + code + ")";
+        startOpenMeteo();
+    }
+
+    // ausserhalb des Gebiets liefert GeoSphere Fehler oder leere Werte
+    private function covered(features as Array) as Boolean {
+        for (var i = 0; i < features.size(); i++) {
+            var raw = features[i]["properties"]["parameters"]["rr"]["data"] as Array;
+            if (raw.size() == 0 || raw[0] == null) { return false; }
+        }
+        return true;
+    }
+
+    // Fallback: Modellvorhersage, wieder ein Ring je Abfrage
+    private function startOpenMeteo() as Void {
+        if (_lat < 34 || _lat > 72 || _lon < -25 || _lon > 45) {
+            status = "Nur in Europa";
+            done();
+            return;
+        }
+        _om = true;
+        _ring = 0;
+        _newGrid = [];
+        requestModelRing();
+    }
+
+    private function requestModelRing() as Void {
+        var lats = "";
+        var lons = "";
+        if (_ring == 0) {
+            lats = _lat.format("%.4f") + ",";
+            lons = _lon.format("%.4f") + ",";
+        }
+        var km = (_ring + 1) * RING_KM;
+        for (var d = 0; d < DIRS; d++) {
+            var b = d * (2 * Math.PI / DIRS);
+            var sep = d == 0 ? "" : ",";
+            lats += sep + (_lat + km / 111.32 * Math.cos(b)).format("%.4f");
+            lons += sep + (_lon + km / (111.32 * Math.cos(_lat * Math.PI / 180)) * Math.sin(b)).format("%.4f");
+        }
+        Communications.makeWebRequest(
+            "https://api.open-meteo.com/v1/forecast?latitude=" + lats + "&longitude=" + lons
+                + "&minutely_15=precipitation&forecast_minutely_15=13&timeformat=unixtime",
+            null, options(), method(:onModelRing));
+    }
+
+    // Antwort ist bei mehreren Orten eine Liste
+    function onModelRing(code, data) as Void {
+        if (demo) { _busySince = 0; return; }
+        var list = data as Object?;
+        var offset = _ring == 0 ? 1 : 0;
+        if (code == 200 && list instanceof Array && list.size() >= DIRS + offset) {
+            var ring = [];
+            for (var i = 0; i < list.size(); i++) {
+                var block = list[i]["minutely_15"];
+                var raw = block["precipitation"] as Array;
+                var vals = [];
+                for (var k = 0; k < raw.size(); k++) {
+                    vals.add(raw[k] == null ? 0.0 : raw[k].toFloat());
+                }
+                if (_ring == 0 && i == 0) {
+                    _newTimes = block["time"] as Array;
+                    _newCenter = vals;
+                }
+                if (i >= offset && i < DIRS + offset) { ring.add(vals); }
+            }
+            _newGrid.add(ring);
+            _ring++;
+            if (_ring < RINGS) {
+                requestModelRing();
+            } else {
+                store(_newTimes, _newCenter, _newGrid, modelLabel());
+            }
+            return;
+        }
+        status = "Keine Daten (" + code + ")";
         done();
+    }
+
+    // feine Modelle (1-2 km) nur grob in Mitteleuropa und Frankreich
+    private function modelLabel() as String {
+        var fine = _lat > 43.5 && _lat < 55.5 && _lon > -5 && _lon < 17;
+        return fine ? "Modell Open-Meteo" : "Modell, grob";
     }
 
     private function values(feature) as Array {
@@ -179,10 +260,58 @@ class RainData {
 
     private function requestExtra() as Void {
         _newExtra = {};
+        if (_om) {
+            requestModelExtra();
+            return;
+        }
         Communications.makeWebRequest(
             GEOSPHERE + "nowcast-v1-15min-1km" + here()
                 + "&parameters=t2m&parameters=rh2m&parameters=ff&parameters=fx&parameters=dd",
             null, options(), method(:onNow));
+    }
+
+    private function requestModelExtra() as Void {
+        Communications.makeWebRequest(
+            "https://api.open-meteo.com/v1/forecast",
+            {
+                "latitude" => _lat.format("%.4f"),
+                "longitude" => _lon.format("%.4f"),
+                "current" => "temperature_2m,relative_humidity_2m,wind_speed_10m,wind_gusts_10m,"
+                    + "wind_direction_10m,visibility,precipitation_probability",
+                "hourly" => "weather_code,cape,precipitation_probability",
+                "forecast_hours" => 4,
+                "wind_speed_unit" => "ms",
+                "timeformat" => "unixtime"
+            },
+            options(), method(:onModelExtra));
+    }
+
+    function onModelExtra(code, data) as Void {
+        if (demo || code != 200 || data == null) { return; }
+        var c = data["current"];
+        var hourly = data["hourly"];
+        if (c == null || hourly == null) { return; }
+        var x = {
+            :t => c["temperature_2m"], :rh => c["relative_humidity_2m"],
+            :ff => c["wind_speed_10m"], :fx => c["wind_gusts_10m"], :dd => c["wind_direction_10m"],
+            :vis => c["visibility"], :prob => c["precipitation_probability"], :thunder => -1,
+            :src => "Open-Meteo"
+        };
+        var t = hourly["time"] as Array;
+        var now = Time.now().value();
+        for (var i = 0; i < t.size(); i++) {
+            var ahead = t[i] - now;
+            if (ahead < -3600 || ahead > 10800) { continue; }
+            var wc = hourly["weather_code"][i];
+            var cape = hourly["cape"][i];
+            var prob = hourly["precipitation_probability"][i];
+            if ((wc != null && wc >= 95) || (cape != null && prob != null && cape >= 1000 && prob >= 30)) {
+                x[:thunder] = ahead > 0 ? ahead / 60 : 0;
+                break;
+            }
+        }
+        extra = x;
+        WatchUi.requestUpdate();
     }
 
     private function series(data as Dictionary, name as String) as Array {
