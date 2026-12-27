@@ -1,6 +1,7 @@
 import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.Math;
+import Toybox.Sensor;
 import Toybox.Time;
 import Toybox.WatchUi;
 
@@ -12,6 +13,8 @@ class RainView extends WatchUi.View {
     var page as Number = 0;
     private var _step as Number = 0;   // Radar: Intervalle in der Zukunft
     private var _data as RainData;
+    private var _heading as Float = 0.0;   // Grad, 0 = Norden
+    private var _compass as Boolean = false;
 
     function initialize(data as RainData) {
         View.initialize();
@@ -19,11 +22,29 @@ class RainView extends WatchUi.View {
     }
 
     function onShow() as Void { _data.start(); }
-    function onHide() as Void { _data.stop(); }
+    function onHide() as Void {
+        setCompass(false);
+        _data.stop();
+    }
+
+    // Kompass nur auf der Radarseite, spart Akku
+    private function setCompass(on as Boolean) as Void {
+        if (on == _compass) { return; }
+        _compass = on;
+        Sensor.enableSensorEvents(on ? method(:onSensor) : null);
+    }
+
+    function onSensor(info as Sensor.Info) as Void {
+        if (info.heading != null) {
+            _heading = (info.heading * 180 / Math.PI).toFloat();
+        }
+        WatchUi.requestUpdate();
+    }
 
     function turn(by as Number) as Void {
         page = (page + by + PAGES) % PAGES;
         _step = 0;
+        setCompass(page == 1);
         WatchUi.requestUpdate();
     }
 
@@ -117,7 +138,7 @@ class RainView extends WatchUi.View {
         return 0xFF0000;
     }
 
-    // Seite 2: Radar, Norden oben, Radius 20 km
+    // Seite 2: Radar, dreht mit dem Kompass (oben = Blickrichtung), Radius 20 km
     private function drawRadar(dc as Graphics.Dc) as Void {
         var cx = dc.getWidth() / 2;
         var cy = dc.getHeight() / 2;
@@ -133,7 +154,7 @@ class RainView extends WatchUi.View {
             for (var d = 0; d < DIRS; d++) {
                 var vals = _data.grid[r][d] as Array;
                 if (slot >= vals.size() || vals[slot] < WET) { continue; }
-                var mid = 90.0 - d * 360.0 / DIRS + 360.0;
+                var mid = 90.0 - d * 360.0 / DIRS + _heading + 720.0;
                 dc.setColor(rainColor(vals[slot]), Graphics.COLOR_TRANSPARENT);
                 dc.drawArc(cx, cy, (r + 1) * unit, Graphics.ARC_CLOCKWISE,
                     (mid + 12).toNumber() % 360, (mid - 12).toNumber() % 360);
@@ -149,7 +170,11 @@ class RainView extends WatchUi.View {
         dc.drawCircle(cx, cy, 4 * unit);   // 20 km
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.fillCircle(cx, cy, 5);
-        text(dc, cy - 4 * unit, Graphics.FONT_XTINY, "N", Graphics.COLOR_WHITE);
+        // Norden-Marke wandert mit, Dreieck oben = Blickrichtung
+        var north = -_heading * Math.PI / 180;
+        dc.drawText(cx + 4 * unit * Math.sin(north), cy - 4 * unit * Math.cos(north), Graphics.FONT_XTINY, "N",
+            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        dc.fillPolygon([[cx, cy - 18], [cx - 8, cy - 6], [cx + 8, cy - 6]]);
 
         var min = (_data.times[slot] - 900 - Time.now().value()) / 60;
         var label = _step == 0 ? "jetzt" : "+" + min + "'";
