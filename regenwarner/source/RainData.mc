@@ -156,7 +156,7 @@ class RainData {
             }
         }
         // GeoSphere deckt nur Oesterreich und Umgebung ab
-        status = code == 400 ? "Nur in Österreich" : "Keine Daten (" + code + ")";
+        status = code == 400 ? "Außerhalb GeoSphere" : "Keine Daten (" + code + ")";
         done();
     }
 
