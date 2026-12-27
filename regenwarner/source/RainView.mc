@@ -1,6 +1,7 @@
 import Toybox.WatchUi;
 import Toybox.Graphics;
 import Toybox.Position;
+import Toybox.Activity;
 import Toybox.Communications;
 import Toybox.Attention;
 import Toybox.Timer;
@@ -37,16 +38,34 @@ class RainView extends WatchUi.View {
 
     function refresh() as Void {
         if (_rain.size() == 0) { _status = "Suche GPS..."; }
-        Position.enableLocationEvents(Position.LOCATION_ONE_SHOT, method(:onPosition));
+        // sofort mit der letzten bekannten Position laden ...
+        var last = Position.getInfo();
+        if (last.position != null && last.accuracy != Position.QUALITY_NOT_AVAILABLE) {
+            useLocation(last.position as Position.Location);
+        } else {
+            var act = Activity.getActivityInfo();
+            if (act != null && act.currentLocation != null) {
+                useLocation(act.currentLocation as Position.Location);
+            }
+        }
+        // ... und auf einen frischen GPS-Fix warten
+        Position.enableLocationEvents(Position.LOCATION_CONTINUOUS, method(:onPosition));
         WatchUi.requestUpdate();
     }
 
     function onPosition(info as Position.Info) as Void {
-        if (info.position == null) { return; }
-        var deg = info.position.toDegrees();
+        if (info.position == null || info.accuracy < Position.QUALITY_POOR) { return; }
+        Position.enableLocationEvents(Position.LOCATION_DISABLE, method(:onPosition));
+        useLocation(info.position as Position.Location);
+    }
+
+    private function useLocation(location as Position.Location) as Void {
+        var deg = location.toDegrees();
+        // 180/180 = Uhr hat noch keine Position
+        if (deg[0] > 90 || deg[0] < -90 || deg[1] >= 180 || deg[1] <= -180) { return; }
         _lat = deg[0];
         _lon = deg[1];
-        _status = "Lade Daten...";
+        if (_rain.size() == 0) { _status = "Lade Daten..."; }
         WatchUi.requestUpdate();
         requestGeoSphere();
     }
