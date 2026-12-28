@@ -1,4 +1,5 @@
 import Toybox.Activity;
+import Toybox.Application;
 import Toybox.Attention;
 import Toybox.Communications;
 import Toybox.Lang;
@@ -53,6 +54,8 @@ class RainData {
     private var _busySince as Number = 0;   // 0 = keine Abfrage offen
     private var _again as Boolean = false;
     private var _ring as Number = 0;
+    private var _req as Array = [];        // angefragte Punkte [lat, lon] eines Rings
+    private var _detailReq as Array = [];  // ... und eines Zwischenblocks
     private var _om as Boolean = false;    // Fallback Open-Meteo aktiv
     private var _newTimes as Array = [];
     private var _newCenter as Array = [];
@@ -100,6 +103,7 @@ class RainData {
         _lat = deg[0];
         _lon = deg[1];
         _hasPos = true;
+        if (center.size() == 0) { restore(); }
         var now = Time.now().value();
         var moved = far(_lat, _lon, _loadLat, _loadLon);
         if (_busySince != 0 && now - _busySince < 60) {
@@ -127,7 +131,8 @@ class RainData {
         _loadLon = _lon;
         _again = false;
         if (center.size() == 0) { status = "Lade Daten..."; }
-        _ring = 0;
+        // ohne Daten zuerst nur den Standort holen, damit Seite 1 schnell da ist
+        _ring = grid.size() == 0 ? -1 : 0;
         _om = false;
         _newGrid = [];
         requestRing();
@@ -150,28 +155,74 @@ class RainData {
         var b = dir * (2 * Math.PI / DIRS);
         var lat = _lat + km / 111.32 * Math.cos(b);
         var lon = _lon + km / (111.32 * Math.cos(_lat * Math.PI / 180)) * Math.sin(b);
+        _req.add([lat, lon]);
         return "&lat_lon=" + lat.format("%.4f") + "," + lon.format("%.4f");
     }
 
-    // ein Ring je Abfrage, damit die Antworten klein bleiben
+    // ein Ring je Abfrage, damit die Antworten klein bleiben; -1 = nur Standort
     private function requestRing() as Void {
         var url = "https://dataset.api.hub.geosphere.at/v1/timeseries/forecast/nowcast-v1-15min-1km"
             + "?parameters=rr&output_format=geojson";
-        if (_ring == 0) {
+        _req = [];
+        if (_ring <= 0) {
+            _req.add([_lat, _lon]);
             url += "&lat_lon=" + _lat.format("%.4f") + "," + _lon.format("%.4f");
         }
-        for (var d = 0; d < DIRS; d++) {
-            url += point((_ring + 1) * RING_KM, d);
+        if (_ring >= 0) {
+            for (var d = 0; d < DIRS; d++) {
+                url += point((_ring + 1) * RING_KM, d);
+            }
         }
         Communications.makeWebRequest(url, null, options(), method(:onRing));
     }
 
+    // Antwortpunkte ueber ihre Koordinaten zuordnen, nicht ueber die Reihenfolge:
+    // sonst koennten Richtungen vertauscht werden
+    private function match(features as Array, points as Array) as Array {
+        var k = Math.cos(_lat * Math.PI / 180);
+        var out = [];
+        for (var i = 0; i < points.size(); i++) {
+            var best = features[0];
+            var dist = null;
+            for (var j = 0; j < features.size(); j++) {
+                var c = features[j]["geometry"]["coordinates"] as Array;   // [lon, lat]
+                var dy = c[1] - points[i][0];
+                var dx = (c[0] - points[i][1]) * k;
+                var q = dx * dx + dy * dy;
+                if (dist == null || q < dist) {
+                    dist = q;
+                    best = features[j];
+                }
+            }
+            out.add(best);
+        }
+        return out;
+    }
+
     function onRing(code as Number, data as Dictionary or String or Null) as Void {
         var offset = _ring == 0 ? 1 : 0;
-        if (code == 200 && data instanceof Dictionary) {
+        if (_ring < 0 && code == 200 && data instanceof Dictionary) {
+            var stamps = data["timestamps"] as Array?;
+            var features = data["features"] as Array?;
+            if (stamps != null && features != null && features.size() > 0 && covered(features)) {
+                times = [];
+                for (var i = 0; i < stamps.size(); i++) { times.add(parseUtc(stamps[i] as String)); }
+                center = values(features[0]);
+                source = "GeoSphere";
+                stamp();
+                status = "";
+                warnIfNeeded();
+                WatchUi.requestUpdate();
+                _ring = 0;
+                requestRing();
+                return;
+            }
+        }
+        if (_ring >= 0 && code == 200 && data instanceof Dictionary) {
             var stamps = data["timestamps"] as Array?;
             var features = data["features"] as Array?;
             if (stamps != null && features != null && features.size() >= DIRS + offset && covered(features)) {
+                features = match(features, _req);
                 if (_ring == 0) {
                     _newTimes = [];
                     for (var i = 0; i < stamps.size(); i++) {
@@ -461,13 +512,45 @@ class RainData {
         center = c;
         grid = g;
         source = src;
-        var clock = System.getClockTime();
-        updated = clock.hour.format("%02d") + ":" + clock.min.format("%02d");
+        stamp();
         status = "";
+        save();
         warnIfNeeded();
         fillRadar();
         done();
         requestExtra();
+    }
+
+    private function stamp() as Void {
+        var clock = System.getClockTime();
+        updated = clock.hour.format("%02d") + ":" + clock.min.format("%02d");
+    }
+
+    // letzte Daten merken, damit beim naechsten Start sofort etwas zu sehen ist
+    private function save() as Void {
+        var last = {
+            "at" => Time.now().value(), "lat" => _lat, "lon" => _lon,
+            "t" => times, "c" => center, "g" => grid, "s" => source, "u" => updated
+        };
+        try {
+            Application.Storage.setValue("last", last as Dictionary<Application.PropertyKeyType, Application.PropertyValueType>);
+        } catch (e) {
+            // Speicher voll: dann eben ohne
+        }
+    }
+
+    // nur verwenden, wenn juenger als 20 Minuten und am selben Ort
+    private function restore() as Void {
+        var last = Application.Storage.getValue("last") as Dictionary?;
+        if (last == null || Time.now().value() - (last["at"] as Number) > 1200) { return; }
+        if (far(_lat, _lon, last["lat"] as Double, last["lon"] as Double)) { return; }
+        times = last["t"] as Array;
+        center = last["c"] as Array;
+        grid = last["g"] as Array;
+        source = last["s"] as String;
+        updated = last["u"] as String;
+        status = "";
+        WatchUi.requestUpdate();
     }
 
     // Grundraster ins Radar uebernehmen, Zwischenpunkte nachladen
@@ -551,9 +634,11 @@ class RainData {
         var lats = "";
         var lons = "";
         var points = "";
+        _detailReq = [];
         for (var i = 0; i < n; i++) {
-            var lat = cellLat(_chunk[i]).format("%.4f");
-            var lon = cellLon(_chunk[i]).format("%.4f");
+            _detailReq.add([cellLat(_chunk[i]), cellLon(_chunk[i])]);
+            var lat = _detailReq[i][0].format("%.4f");
+            var lon = _detailReq[i][1].format("%.4f");
             var sep = i == 0 ? "" : ",";
             lats += sep + lat;
             lons += sep + lon;
@@ -589,6 +674,7 @@ class RainData {
                 }
             } else if (any instanceof Dictionary && any["features"] != null) {
                 var features = any["features"] as Array;
+                if (features.size() > 0) { features = match(features, _detailReq); }
                 for (var i = 0; i < _chunk.size() && i < features.size(); i++) {
                     setCell(_chunk[i], features[i]["properties"]["parameters"]["rr"]["data"] as Array);
                 }
@@ -756,6 +842,8 @@ class RainData {
                 if (p > max) { max = p; }
             }
         }
+        // Art noch unbekannt: nicht voreilig "Regen" schreiben
+        if (extra == null) { return "Niederschlag"; }
         return precipName(max, kindAt(epoch));
     }
 

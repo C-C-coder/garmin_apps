@@ -123,7 +123,9 @@ class RainView extends WatchUi.View {
             }
         } else {
             text(dc, h * 0.16, Graphics.FONT_MEDIUM, "Trocken", Graphics.COLOR_WHITE);
-            if (_data.grid.size() > 0) {
+            if (_data.grid.size() == 0) {
+                text(dc, h * 0.28, Graphics.FONT_XTINY, "Lade Umgebung...", Graphics.COLOR_LT_GRAY);
+            } else {
                 var near = _data.nearestRain();
                 var info = near == null ? "20 km Umkreis trocken"
                     : (_data.kindAt(Time.now().value()) == 1 ? "Schnee " : "Regen ") + near[:km] + " km " + COMPASS[near[:dir]];
@@ -175,7 +177,7 @@ class RainView extends WatchUi.View {
         var ppk = (cx * 0.92) / (wide ? 55.0 : 22.5);   // Pixel je km
         var slot = _data.firstSlot() + _step;
         if (_data.cells.size() == 0 || slot >= _data.times.size()) {
-            var msg = _data.status.equals("") ? "Keine Radardaten" : _data.status;
+            var msg = _data.status.equals("") ? "Lade Radar..." : _data.status;
             text(dc, cy, Graphics.FONT_XTINY, msg, Graphics.COLOR_WHITE);
             return;
         }
@@ -237,7 +239,7 @@ class RainView extends WatchUi.View {
 
         text(dc, h * 0.13, Graphics.FONT_SMALL, fmt(x[:t]) + "°C", Graphics.COLOR_WHITE);
         text(dc, h * 0.23, Graphics.FONT_XTINY, "gefühlt " + fmt(feels(x[:t], x[:rh], wind)) + "°C", Graphics.COLOR_LT_GRAY);
-        text(dc, h * 0.33, Graphics.FONT_XTINY, "Wind " + fmt(wind) + " km/h" + from, Graphics.COLOR_WHITE);
+        text(dc, h * 0.33, Graphics.FONT_XTINY, "Wind " + fmt(wind) + " km/h" + (from.equals("") ? "" : " aus" + from), Graphics.COLOR_WHITE);
         text(dc, h * 0.42, Graphics.FONT_XTINY, "Böen " + fmt(gust) + " km/h", Graphics.COLOR_WHITE);
         text(dc, h * 0.51, Graphics.FONT_XTINY, "Regenrisiko " + fmt(x[:prob]) + " %", Graphics.COLOR_WHITE);
         text(dc, h * 0.60, Graphics.FONT_XTINY, "Sicht " + visText, Graphics.COLOR_WHITE);
