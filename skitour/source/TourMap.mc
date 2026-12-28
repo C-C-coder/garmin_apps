@@ -175,14 +175,10 @@ class TourMap extends WatchUi.MapView {
         // unten: Neigung
         box(dc, h * 0.77, "HIER " + slope(_app.here), d.danger(_app.here) >= 2 ? Graphics.COLOR_RED : Graphics.COLOR_BLACK);
         box(dc, h * 0.87, "OBEN " + (_app.above == null && _app.here != null ? "<25°" : slope(_app.above)), _app.aboveDanger >= 2 ? Graphics.COLOR_RED : Graphics.COLOR_BLACK);
-        if (_app.session != null) {
-            dc.setColor(Graphics.COLOR_RED, Graphics.COLOR_TRANSPARENT);
-            dc.fillCircle(w * 0.075, h / 2, w * 0.018);
-        }
     }
 }
 
-// HOCH/RUNTER: Infoseiten, START: Aufzeichnung, HOCH halten: Menü
+// HOCH/RUNTER: Infoseiten, HOCH halten: Menü
 class TourMapDelegate extends WatchUi.BehaviorDelegate {
     private var _app as TourApp;
 
@@ -199,7 +195,6 @@ class TourMapDelegate extends WatchUi.BehaviorDelegate {
 
     function onNextPage() as Boolean { return info(0); }
     function onPreviousPage() as Boolean { return info(3); }
-    function onSelect() as Boolean { _app.toggleRecording(); return true; }
     function onMenu() as Boolean {
         var menu = new WatchUi.Menu2({ :title => "TourCheck" });
         menu.addItem(new WatchUi.MenuItem("Zoom", _app.span.toNumber() + " m", :zoom, {}));
@@ -208,8 +203,6 @@ class TourMapDelegate extends WatchUi.BehaviorDelegate {
         WatchUi.pushView(menu, new TourMenuDelegate(_app), WatchUi.SLIDE_UP);
         return true;
     }
-    // während der Aufzeichnung nicht versehentlich beenden
-    function onBack() as Boolean { return _app.session != null; }
 }
 
 class TourMenuDelegate extends WatchUi.Menu2InputDelegate {

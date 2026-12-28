@@ -1,5 +1,3 @@
-import Toybox.Activity;
-import Toybox.ActivityRecording;
 import Toybox.Application;
 import Toybox.Attention;
 import Toybox.Lang;
@@ -12,7 +10,6 @@ import Toybox.WatchUi;
 class TourApp extends Application.AppBase {
     var data as TourData?;
     var altitude as Float?;
-    var session as ActivityRecording.Session?;
     var span as Float = 500.0;        // Kartenbreite in m
     var here as Array?;               // Zelle unter mir
     var above as Array?;              // steilste Zelle, die auf mich abfaellt
@@ -31,7 +28,6 @@ class TourApp extends Application.AppBase {
 
     function onStop(state) as Void {
         if (data != null && data.lat != null && !data.test && !data.stale) { data.save(data.lat, data.lon); }
-        stopRecording();
         Position.enableLocationEvents(Position.LOCATION_DISABLE, method(:onPosition));
         if (_timer != null) { _timer.stop(); }
     }
@@ -125,23 +121,5 @@ class TourApp extends Application.AppBase {
         alarm = 0;
         aboveDanger = 0;
         map.center();
-    }
-
-    function toggleRecording() as Void {
-        if (session == null) {
-            session = ActivityRecording.createSession({ :name => "Skitour", :sport => Activity.SPORT_ALPINE_SKIING, :subSport => Activity.SUB_SPORT_BACKCOUNTRY });
-            session.start();
-        } else {
-            stopRecording();
-        }
-        WatchUi.requestUpdate();
-    }
-
-    function stopRecording() as Void {
-        if (session != null) {
-            session.stop();
-            session.save();
-            session = null;
-        }
     }
 }
