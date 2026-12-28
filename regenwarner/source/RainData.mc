@@ -333,7 +333,7 @@ class RainData {
     // feine Modelle (1-2 km) nur grob in Mitteleuropa und Frankreich
     private function modelLabel() as String {
         var fine = _lat > 43.5 && _lat < 55.5 && _lon > -5 && _lon < 17;
-        return fine ? "Modell Open-Meteo" : "Modell, grob";
+        return fine ? "Open-Meteo" : "Open-Meteo, grob";
     }
 
     private function values(feature) as Array {
@@ -448,11 +448,19 @@ class RainData {
     }
 
     function onNow(code as Number, data as Dictionary or String or Null) as Void {
-        if (code != 200 || !(data instanceof Dictionary)) { return; }
+        // GeoSphere antwortet nicht (z.B. Limit erreicht): alles von Open-Meteo
+        if (code != 200 || !(data instanceof Dictionary)) {
+            requestModelExtra();
+            return;
+        }
         var stamps = data["timestamps"] as Array;
         var i = 0;
         var now = Time.now().value();
         while (i < stamps.size() - 1 && parseUtc(stamps[i] as String) <= now) { i++; }
+        if (series(data, "t2m")[i] == null) {
+            requestModelExtra();
+            return;
+        }
         _newExtra[:t] = series(data, "t2m")[i];
         _newExtra[:rh] = series(data, "rh2m")[i];
         _newExtra[:ff] = series(data, "ff")[i];
