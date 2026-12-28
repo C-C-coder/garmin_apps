@@ -116,26 +116,26 @@ class TourView extends WatchUi.View {
     // Ringsegment je Hangrichtung: rot = laut Bericht betroffen. Bewusst kein Pfeil.
     private function rose(dc, p as Array, c, w, h) as Void {
         var aspects = p[1] as String;
-        var cy = h * 0.52;
+        var cy = h * 0.56;
         for (var s = 0; s < 8; s++) {
             var pts = [];
             for (var k = 0; k <= 3; k++) {
                 var a = (s * 45 - 21 + k * 14) * Math.PI / 180;
-                pts.add([c + 0.31 * w * Math.sin(a), cy - 0.31 * w * Math.cos(a)]);
+                pts.add([c + 0.26 * w * Math.sin(a), cy - 0.26 * w * Math.cos(a)]);
             }
             for (var k = 3; k >= 0; k--) {
                 var a = (s * 45 - 21 + k * 14) * Math.PI / 180;
-                pts.add([c + 0.2 * w * Math.sin(a), cy - 0.2 * w * Math.cos(a)]);
+                pts.add([c + 0.17 * w * Math.sin(a), cy - 0.17 * w * Math.cos(a)]);
             }
             var hit = aspects.substring(s, s + 1).equals("1");
             dc.setColor(hit ? Graphics.COLOR_RED : Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
             dc.fillPolygon(pts);
         }
-        text(dc, c, h * 0.16, Graphics.FONT_SMALL, TourData.name(p[0]), Graphics.COLOR_WHITE);
-        text(dc, c, cy - 0.37 * w, Graphics.FONT_XTINY, "N", Graphics.COLOR_LT_GRAY);
-        text(dc, c + 0.37 * w, cy, Graphics.FONT_XTINY, "O", Graphics.COLOR_LT_GRAY);
-        text(dc, c, cy + 0.37 * w, Graphics.FONT_XTINY, "S", Graphics.COLOR_LT_GRAY);
-        text(dc, c - 0.37 * w, cy, Graphics.FONT_XTINY, "W", Graphics.COLOR_LT_GRAY);
+        text(dc, c, h * 0.15, Graphics.FONT_SMALL, TourData.name(p[0]), Graphics.COLOR_WHITE);
+        text(dc, c, cy - 0.31 * w, Graphics.FONT_XTINY, "N", Graphics.COLOR_LT_GRAY);
+        text(dc, c + 0.31 * w, cy, Graphics.FONT_XTINY, "O", Graphics.COLOR_LT_GRAY);
+        text(dc, c, cy + 0.31 * w, Graphics.FONT_XTINY, "S", Graphics.COLOR_LT_GRAY);
+        text(dc, c - 0.31 * w, cy, Graphics.FONT_XTINY, "W", Graphics.COLOR_LT_GRAY);
         var lo = p[2] as Number;
         var hi = p[3] as Number;
         var label = TourData.band(lo, hi);
