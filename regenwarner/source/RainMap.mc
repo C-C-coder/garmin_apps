@@ -44,48 +44,50 @@ class RainMap extends WatchUi.MapView {
         setMapMarker(m);
     }
 
-    // halbtransparent, damit Orte und Strassen lesbar bleiben
-    private function fillColor(v) as Number {
-        if (v < 0.2) { return Graphics.createColor(90, 0, 190, 255); }
-        if (v < 1.0) { return Graphics.createColor(110, 0, 70, 255); }
-        if (v < 2.5) { return Graphics.createColor(130, 255, 200, 0); }
-        return Graphics.createColor(150, 255, 0, 0);
+    private function shade(v) as Number {
+        if (v < 0.2) { return 0x00AAFF; }
+        if (v < 1.0) { return 0x0066FF; }
+        if (v < 2.5) { return 0x0022CC; }
+        return 0x5500AA;
     }
 
-    // Ringsektoren aus den Radarpunkten
-    private function drawAreas(dc as Graphics.Dc) as Void {
+    // Ringsektoren wie am Radar. Feine Boegen mit Luecken, damit die Karte
+    // durchscheint. Liefert false, wenn nirgends Niederschlag ist.
+    private function drawAreas(dc as Graphics.Dc) as Boolean {
         var slot = _data.firstSlot() + _step;
-        var cx = dc.getWidth() / 2.0;
-        var cy = dc.getHeight() / 2.0;
+        var cx = dc.getWidth() / 2;
+        var cy = dc.getHeight() / 2;
         var ppk = dc.getWidth() / MAP_KM;
+        var wet = false;
+        dc.setPenWidth(3);
         for (var r = 0; r < 7 && r < _data.cells.size(); r++) {
             var inner = R_IN[r] * ppk;
             var outer = (r == 6 ? 22.5 : R_OUT[r]) * ppk;
-            var half = Math.PI / R_DIRS[r];
+            var half = 180.0 / R_DIRS[r];
             for (var d = 0; d < R_DIRS[r]; d++) {
                 var vals = _data.cells[r][d] as Array?;
                 if (vals == null || slot >= vals.size() || vals[slot] < WET) { continue; }
-                var mid = d * 2 * Math.PI / R_DIRS[r];
-                var s1 = Math.sin(mid - half);
-                var c1 = Math.cos(mid - half);
-                var s2 = Math.sin(mid);
-                var c2 = Math.cos(mid);
-                var s3 = Math.sin(mid + half);
-                var c3 = Math.cos(mid + half);
-                dc.setFill(fillColor(vals[slot]));
-                dc.fillPolygon([
-                    [cx + inner * s1, cy - inner * c1], [cx + outer * s1, cy - outer * c1],
-                    [cx + outer * s2, cy - outer * c2], [cx + outer * s3, cy - outer * c3],
-                    [cx + inner * s3, cy - inner * c3], [cx + inner * s2, cy - inner * c2]
-                ]);
+                wet = true;
+                var mid = 450.0 - d * 360.0 / R_DIRS[r];
+                var from = (mid + half + 0.5).toNumber() % 360;
+                var to = (mid - half).toNumber() % 360;
+                dc.setColor(shade(vals[slot]), Graphics.COLOR_TRANSPARENT);
+                for (var radius = inner + 1; radius < outer; radius += 5) {
+                    dc.drawArc(cx, cy, radius, Graphics.ARC_CLOCKWISE, from, to);
+                }
             }
         }
         if (slot < _data.center.size() && _data.center[slot] >= WET) {
-            dc.setFill(fillColor(_data.center[slot]));
-            dc.fillCircle(cx, cy, R_IN[0] * ppk);
+            wet = true;
+            dc.setColor(shade(_data.center[slot]), Graphics.COLOR_TRANSPARENT);
+            for (var radius = 3; radius < R_IN[0] * ppk; radius += 5) {
+                dc.drawCircle(cx, cy, radius);
+            }
         }
+        dc.setPenWidth(1);
         dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
         dc.drawCircle(cx, cy, 20 * ppk);
+        return wet;
     }
 
     function stepTime() as Void {
@@ -96,8 +98,9 @@ class RainMap extends WatchUi.MapView {
 
     function onUpdate(dc as Graphics.Dc) as Void {
         MapView.onUpdate(dc);
-        drawAreas(dc);
+        var wet = drawAreas(dc);
         var label = _step == 0 ? "jetzt" : "+" + (_step * 15) + "'";
+        if (!wet) { label += " trocken"; }
         if (_data.demo) { label = "TEST " + label; }
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_BLACK);
         dc.drawText(dc.getWidth() / 2, dc.getHeight() * 0.84, Graphics.FONT_XTINY, label,

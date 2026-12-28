@@ -125,15 +125,22 @@ class RainView extends WatchUi.View {
             if (_data.grid.size() > 0) {
                 var near = _data.nearestRain();
                 var info = near == null ? "20 km Umkreis trocken"
-                    : "Regen " + near[:km] + " km " + COMPASS[near[:dir]];
+                    : (_data.kindAt(Time.now().value()) == 1 ? "Schnee " : "Regen ") + near[:km] + " km " + COMPASS[near[:dir]];
                 text(dc, h * 0.28, Graphics.FONT_XTINY, info, Graphics.COLOR_LT_GRAY);
             }
+        }
+
+        var warn = _data.warning();
+        if (warn != null) {
+            var level = warn[:level];
+            var color = level >= 3 ? 0xFF0000 : (level == 2 ? 0xFF8800 : 0xFFFF00);
+            fit(dc, h * 0.43, warn[:text] as String, color);
         }
 
         var left = w * 0.14;
         var step = w * 0.72 / SLOTS;
         var base = h * 0.66;
-        var maxH = h * 0.23;
+        var maxH = h * (warn == null ? 0.23 : 0.17);
         for (var i = first; i < _data.center.size() && i - first < SLOTS; i++) {
             var v = _data.center[i];
             if (v < WET) { continue; }

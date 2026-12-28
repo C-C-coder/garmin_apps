@@ -34,6 +34,8 @@ class RainData {
     var updated as String = "";
     var demo as Boolean = false;
     var forceModel as Boolean = false;   // nur zum Testen des Fallbacks
+    private var _warnings as Array = [];     // amtlich: [art, stufe, start, ende]
+    private var _official as Boolean = false;
 
     var cells as Array = [];       // cells[ring][richtung] = Werte oder null
     var wide as Boolean = false;   // 50-km-Radius
@@ -130,6 +132,8 @@ class RainData {
         center = [];
         grid = [];
         extra = null;
+        _warnings = [];
+        _official = false;
         source = "";
         status = "Suche GPS...";
         _busySince = 0;
@@ -308,6 +312,36 @@ class RainData {
     }
 
     private function requestExtra() as Void {
+        Communications.makeWebRequest(
+            "https://warnungen.zamg.at/wsapp/api/getWarningsForCoords?lang=de&lon=" + _lon.format("%.4f")
+                + "&lat=" + _lat.format("%.4f"),
+            null, options(), method(:onWarnings));
+    }
+
+    // amtliche Warnungen gibt es nur fuer Oesterreich
+    function onWarnings(code as Number, data as Dictionary or String or Null) as Void {
+        if (demo) { return; }
+        _official = false;
+        var list = [];
+        if (code == 200 && data instanceof Dictionary && data["properties"] != null) {
+            var warnings = data["properties"]["warnings"] as Array?;
+            if (warnings != null) {
+                _official = true;
+                for (var i = 0; i < warnings.size(); i++) {
+                    var p = warnings[i]["properties"];
+                    var raw = p == null ? null : p["rawinfo"];
+                    if (raw == null || raw["start"] == null || raw["end"] == null) { continue; }
+                    list.add([p["warntypid"], p["warnstufeid"],
+                        raw["start"].toString().toNumber(), raw["end"].toString().toNumber()]);
+                }
+            }
+        }
+        _warnings = list;
+        WatchUi.requestUpdate();
+        requestWeather();
+    }
+
+    private function requestWeather() as Void {
         _newExtra = {};
         if (_om) {
             requestModelExtra();
@@ -315,7 +349,7 @@ class RainData {
         }
         Communications.makeWebRequest(
             GEOSPHERE + "nowcast-v1-15min-1km" + here()
-                + "&parameters=t2m&parameters=rh2m&parameters=ff&parameters=fx&parameters=dd",
+                + "&parameters=t2m&parameters=rh2m&parameters=ff&parameters=fx&parameters=dd&parameters=pt",
             null, options(), method(:onNow));
     }
 
@@ -344,7 +378,8 @@ class RainData {
             :t => c["temperature_2m"], :rh => c["relative_humidity_2m"],
             :ff => c["wind_speed_10m"], :fx => c["wind_gusts_10m"], :dd => c["wind_direction_10m"],
             :vis => c["visibility"], :prob => c["precipitation_probability"], :thunder => -1,
-            :src => "Open-Meteo"
+            :src => "Open-Meteo",
+            :stamps => hourly["time"], :codes => hourly["weather_code"]
         };
         var t = hourly["time"] as Array;
         var now = Time.now().value();
@@ -378,6 +413,11 @@ class RainData {
         _newExtra[:ff] = series(data, "ff")[i];
         _newExtra[:fx] = series(data, "fx")[i];
         _newExtra[:dd] = series(data, "dd")[i];
+        var at = [];
+        for (var k = 0; k < stamps.size(); k++) { at.add(parseUtc(stamps[k] as String)); }
+        _newExtra[:stamps] = at;
+        _newExtra[:pt] = series(data, "pt");
+        _newExtra[:temps] = series(data, "t2m");
         Communications.makeWebRequest(
             GEOSPHERE + "nwp-v2-1h-1km" + here() + "&parameters=cape&parameters=tp"
                 + "&start=" + utc(now) + "&end=" + utc(now + 4 * 3600),
@@ -680,24 +720,126 @@ class RainData {
         return max;
     }
 
-    // mm je 15 min -> Bezeichnung, gleiche Stufen wie die Farben
-    private function intensity(v as Float) as String {
+    // 0 Regen, 1 Schnee, 2 Schneeregen, 3 gefrierender Regen
+    function kindAt(epoch as Number) as Number {
+        var x = extra;
+        if (x == null) { return 0; }
+        var temp = x[:t];
+        var stamps = x[:stamps] as Array?;
+        if (stamps != null) {
+            var i = 0;
+            while (i < stamps.size() - 1 && stamps[i] < epoch) { i++; }
+            var pt = x[:pt] as Array?;
+            if (pt != null && i < pt.size() && pt[i] != null) {
+                var p = pt[i].toNumber();
+                if (p == 1) { return 0; }
+                if (p == 3) { return 3; }
+                if (p == 5) { return 1; }
+                if (p == 7) { return 2; }
+            }
+            var codes = x[:codes] as Array?;
+            if (codes != null && i < codes.size() && codes[i] != null) {
+                var c = codes[i].toNumber();
+                if (c == 56 || c == 57 || c == 66 || c == 67) { return 3; }
+                if ((c >= 71 && c <= 77) || c == 85 || c == 86) { return 1; }
+            }
+            var temps = x[:temps] as Array?;
+            if (temps != null && i < temps.size() && temps[i] != null) { temp = temps[i]; }
+        }
+        return temp != null && temp <= 1.0 ? 1 : 0;
+    }
+
+    // Art und Staerke (mm je 15 min, gleiche Stufen wie die Farben)
+    private function precipName(v as Float, kind as Number) as String {
+        if (kind == 3) { return "Gefrierender Regen"; }
+        if (kind == 2) { return "Schneeregen"; }
+        if (kind == 1) {
+            if (v < 1.0) { return "Leichter Schneefall"; }
+            return v < 2.5 ? "Schneefall" : "Starker Schneefall";
+        }
         if (v < 0.2) { return "Niesel"; }
         if (v < 1.0) { return "Leichter Regen"; }
-        if (v < 2.5) { return "Regen"; }
-        return "Starkregen";
+        return v < 2.5 ? "Regen" : "Starkregen";
     }
 
     // Staerke am Standort, sonst aus der Richtung, aus der die Front kommt
     function rainName(front as Dictionary?) as String {
         var max = peak(center);
+        var i = onset(center);
+        var epoch = i != null ? times[i] : Time.now().value();
+        if (i == null && front != null) { epoch += (front[:min] as Number) * 60; }
         if (max < WET && front != null) {
             for (var r = 0; r < grid.size(); r++) {
                 var p = peak(grid[r][front[:dir]] as Array);
                 if (p > max) { max = p; }
             }
         }
-        return intensity(max);
+        return precipName(max, kindAt(epoch));
+    }
+
+    private function freezingSoon() as Boolean {
+        var x = extra;
+        if (x == null) { return false; }
+        var stamps = x[:stamps] as Array?;
+        if (stamps == null) { return false; }
+        var now = Time.now().value();
+        for (var i = 0; i < stamps.size(); i++) {
+            if (stamps[i] >= now && stamps[i] <= now + 10800 && kindAt(stamps[i]) == 3) { return true; }
+        }
+        return false;
+    }
+
+    private function warnName(type) as String {
+        var names = ["Sturm", "Regen", "Schnee", "Glatteis", "Gewitter", "Hitze", "Kälte"];
+        return type >= 1 && type <= 7 ? names[type - 1] : "Unwetter";
+    }
+
+    // Zeile fuer Seite 1: {:text, :level} oder null, wenn nichts zutrifft
+    function warning() as Dictionary? {
+        if (demo) { return { :text => "Warnung: Gewitter", :level => 2 }; }
+        var now = Time.now().value();
+        var best = null;
+        var rank = 0;
+        var count = 0;
+        var ice = false;
+        for (var i = 0; i < _warnings.size(); i++) {
+            var w = _warnings[i] as Array;
+            if (w[3] < now || w[2] > now + 86400) { continue; }
+            count++;
+            if (w[0] == 4) { ice = true; }
+            var score = (w[2] <= now ? 10 : 0) + w[1];   // laufende vor kommenden
+            if (score > rank) { rank = score; best = w; }
+        }
+        var out = null;
+        if (best != null) {
+            var label = "Warnung: " + warnName(best[0]);
+            if (best[2] > now) {
+                var g = Time.Gregorian.info(new Time.Moment(best[2]), Time.FORMAT_SHORT);
+                var today = Time.Gregorian.info(Time.now(), Time.FORMAT_SHORT);
+                var day = g.day == today.day ? " ab " : " morgen ";
+                label = warnName(best[0]) + day + g.hour.format("%02d") + ":" + g.min.format("%02d");
+            }
+            out = { :text => label, :level => best[1] };
+        }
+        // Glatteis sofort melden, auch wenn (noch) keine Warnung vorliegt
+        if (!ice && freezingSoon()) {
+            count++;
+            if (out == null) { out = { :text => "Glatteis möglich", :level => 2 }; }
+        }
+        // ausserhalb Oesterreichs: Hinweise aus den Wetterdaten
+        var x = extra;
+        if (!_official && x != null) {
+            if (x[:thunder] != null && x[:thunder] >= 0) {
+                count++;
+                if (out == null) { out = { :text => "Gewitter möglich", :level => 2 }; }
+            }
+            if (x[:fx] != null && x[:fx] >= 17) {   // ab ca. 60 km/h
+                count++;
+                if (out == null) { out = { :text => "Sturm möglich", :level => x[:fx] >= 25 ? 2 : 1 }; }
+            }
+        }
+        if (out != null && count > 1) { out[:text] = out[:text] + " +" + (count - 1); }
+        return out;
     }
 
     // naechster Punkt, an dem es gerade regnet: {:dir, :km} oder null
