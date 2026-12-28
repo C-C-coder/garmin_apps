@@ -1,0 +1,38 @@
+name: TourCheck bauen
+on:
+  push:
+    paths: ["skitour/**", ".github/workflows/skitour.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  IMAGE: ghcr.io/matco/connectiq-tester:latest
+  KEYFILE: garmin-kamera/signing/developer_key.der.enc
+jobs:
+  iq:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Pruefbuild mit Wegwerf-Schluessel: laeuft auch ohne Secret
+      - name: Code pruefen
+        run: |
+          openssl genrsa 4096 2>/dev/null | openssl pkcs8 -topk8 -outform DER -nocrypt -out "$RUNNER_TEMP/test.der"
+          docker run --rm --entrypoint bash -v "$PWD/skitour:/app" -v "$RUNNER_TEMP:/keys" -w /app "$IMAGE" \
+            -c 'monkeyc -e -r -w -f monkey.jungle -o /tmp/test.iq -y /keys/test.der'
+      - name: Signiertes Paket bauen
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$SIGNING_PASSWORD" ]; then
+            echo "::error::Secret SIGNING_PASSWORD fehlt."
+            exit 1
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:SIGNING_PASSWORD -in "$KEYFILE" -out "$RUNNER_TEMP/developer_key.der"
+          mkdir -p out
+          docker run --rm --entrypoint bash -v "$PWD:/app" -v "$RUNNER_TEMP:/keys" -w /app/skitour "$IMAGE" \
+            -c 'monkeyc -e -r -w -f monkey.jungle -o /app/out/skitour.iq -y /keys/developer_key.der'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tourcheck-uhr
+          path: out/*.iq
+          if-no-files-found: error
