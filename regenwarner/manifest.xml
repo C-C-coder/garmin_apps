@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <iq:manifest version="3" xmlns:iq="http://www.garmin.com/xml/connectiq">
-  <iq:application id="ff8064d076aa474598d1f948587e140d" type="watch-app" name="@Strings.AppName" entry="RainApp" launcherIcon="@Drawables.Icon" minApiLevel="4.0.0">
+  <iq:application id="e23ad29a027243c188411fdf78e9be19" type="watch-app" name="@Strings.AppName" entry="RainApp" launcherIcon="@Drawables.Icon" minApiLevel="4.0.0">
     <iq:products>
       <iq:product id="fenix843mm"/>
       <iq:product id="fenix847mm"/>

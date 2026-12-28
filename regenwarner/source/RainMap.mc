@@ -101,7 +101,6 @@ class RainMap extends WatchUi.MapView {
         var wet = drawAreas(dc);
         var label = _step == 0 ? "jetzt" : "+" + (_step * 15) + "'";
         if (!wet) { label += " trocken"; }
-        if (_data.demo) { label = "TEST " + label; }
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_BLACK);
         dc.drawText(dc.getWidth() / 2, dc.getHeight() * 0.84, Graphics.FONT_XTINY, label,
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);

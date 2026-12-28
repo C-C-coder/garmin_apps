@@ -1,1 +1,1 @@
-<resources><bitmap id="Icon" filename="icon.png"/><bitmap id="Dot1" filename="dot1.png"/><bitmap id="Dot2" filename="dot2.png"/><bitmap id="Dot3" filename="dot3.png"/><bitmap id="Dot4" filename="dot4.png"/><bitmap id="Me" filename="me.png"/></resources>
+<resources><bitmap id="Icon" filename="icon.png"/><bitmap id="Me" filename="me.png"/></resources>

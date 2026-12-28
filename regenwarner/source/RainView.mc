@@ -106,7 +106,8 @@ class RainView extends WatchUi.View {
         var h = dc.getHeight();
         var first = _data.firstSlot();
         if (_data.center.size() <= first) {
-            text(dc, h / 2, Graphics.FONT_SMALL, _data.status, Graphics.COLOR_WHITE);
+            var msg = _data.status.equals("") ? "Lade Daten..." : _data.status;
+            fit(dc, h / 2, msg, Graphics.COLOR_WHITE);
             return;
         }
         var m = _data.minutesUntilRain();
@@ -212,11 +213,10 @@ class RainView extends WatchUi.View {
 
         var min = (_data.times[slot] - 900 - Time.now().value()) / 60;
         var label = _step == 0 ? "jetzt" : "+" + min + "'";
-        if (_data.demo) { label = "TEST " + label; }
         label += wide ? ", 50 km" : ", 20 km";
         if (_data.loading()) { label += " ..."; }
         text(dc, cy + cy * 0.45, Graphics.FONT_XTINY, label, Graphics.COLOR_WHITE);
-        if (!_data.demo && !_data.source.equals("GeoSphere")) {
+        if (!_data.source.equals("GeoSphere")) {
             text(dc, cy + cy * 0.66, Graphics.FONT_XTINY, _data.source, Graphics.COLOR_YELLOW);
         }
     }
@@ -226,8 +226,7 @@ class RainView extends WatchUi.View {
         var h = dc.getHeight();
         var x = _data.extra;
         if (x == null) {
-            var msg = _data.demo ? "Im Test leer" : "Lade Wetterdaten...";
-            text(dc, h / 2, Graphics.FONT_XTINY, msg, Graphics.COLOR_WHITE);
+            text(dc, h / 2, Graphics.FONT_XTINY, "Lade Wetterdaten...", Graphics.COLOR_WHITE);
             return;
         }
         var wind = x[:ff] == null ? null : x[:ff] * 3.6;

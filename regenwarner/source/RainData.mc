@@ -32,14 +32,17 @@ class RainData {
     var status as String = "Suche GPS...";
     var source as String = "";
     var updated as String = "";
-    var demo as Boolean = false;
-    var forceModel as Boolean = false;   // nur zum Testen des Fallbacks
     private var _warnings as Array = [];     // amtlich: [art, stufe, start, ende]
 
     var cells as Array = [];       // cells[ring][richtung] = Werte oder null
     var wide as Boolean = false;   // 50-km-Radius
 
     private var _cellTime as Number = 0;
+    private var _cellLat as Double = 0.0d;
+    private var _cellLon as Double = 0.0d;
+    private var _lastLoad as Number = 0;
+    private var _loadLat as Double = 0.0d;
+    private var _loadLon as Double = 0.0d;
     private var _queue as Array = [];   // noch zu ladende [ring, richtung]
     private var _chunk as Array = [];   // gerade angefragt
     private var _detailSince as Number = 0;
@@ -69,7 +72,6 @@ class RainData {
     }
 
     function refresh() as Void {
-        if (demo) { return; }
         // sofort mit der letzten bekannten Position laden ...
         var last = Position.getInfo();
         if (last.position != null && last.accuracy != Position.QUALITY_NOT_AVAILABLE) {
@@ -95,57 +97,41 @@ class RainData {
         var deg = location.toDegrees();
         // 180/180 = Uhr hat noch keine Position
         if (deg[0] > 90 || deg[0] < -90 || deg[1] >= 180 || deg[1] <= -180) { return; }
-        var moved = !_hasPos || (deg[0] - _lat).abs() > 0.01 || (deg[1] - _lon).abs() > 0.015;
         _lat = deg[0];
         _lon = deg[1];
         _hasPos = true;
-        if (demo) { return; }
         var now = Time.now().value();
+        var moved = far(_lat, _lon, _loadLat, _loadLon);
         if (_busySince != 0 && now - _busySince < 60) {
             if (moved) { _again = true; }
             return;
         }
-        load();
+        // nur neu laden, wenn alt, fehlgeschlagen oder deutlich weiter (ca. 1 km)
+        if (moved || center.size() == 0 || !status.equals("") || now - _lastLoad >= 240) { load(); }
+    }
+
+    private function far(lat as Double, lon as Double, lat2 as Double, lon2 as Double) as Boolean {
+        return (lat - lat2).abs() > 0.01 || (lon - lon2).abs() > 0.015;
+    }
+
+    // START-Taste: sofort neu laden, aber hoechstens alle 30 s
+    function reload() as Void {
+        if (Time.now().value() - _lastLoad >= 30) { _lastLoad = 0; }
+        refresh();
     }
 
     private function load() as Void {
         _busySince = Time.now().value();
+        _lastLoad = _busySince;
+        _loadLat = _lat;
+        _loadLon = _lon;
         _again = false;
         if (center.size() == 0) { status = "Lade Daten..."; }
         _ring = 0;
         _om = false;
         _newGrid = [];
-        if (forceModel) {
-            startOpenMeteo();
-        } else {
-            requestRing();
-        }
+        requestRing();
         WatchUi.requestUpdate();
-    }
-
-    // alles verwerfen, auch laufende Abfragen
-    private function reset() as Void {
-        Communications.cancelAllRequests();
-        _warned = false;
-        times = [];
-        center = [];
-        grid = [];
-        extra = null;
-        _warnings = [];
-        source = "";
-        status = "Suche GPS...";
-        _busySince = 0;
-        _again = false;
-        cells = [];
-        _queue = [];
-        _detailSince = 0;
-    }
-
-    function toggleModel() as Void {
-        forceModel = !forceModel;
-        demo = false;
-        reset();
-        refresh();
     }
 
     // Standort [lat, lon] fuer die Karte
@@ -181,7 +167,6 @@ class RainData {
     }
 
     function onRing(code as Number, data as Dictionary or String or Null) as Void {
-        if (demo) { _busySince = 0; return; }
         var offset = _ring == 0 ? 1 : 0;
         if (code == 200 && data instanceof Dictionary) {
             var stamps = data["timestamps"] as Array?;
@@ -208,7 +193,17 @@ class RainData {
                 return;
             }
         }
+        if (code < 0) {   // keine Verbindung: Fallback waere sinnlos
+            fail(code);
+            return;
+        }
         startOpenMeteo();
+    }
+
+    private function fail(code as Number) as Void {
+        status = code == -104 ? "Handy nicht verbunden" : "Keine Daten (" + code + ")";
+        _again = false;
+        done();
     }
 
     // ausserhalb des Gebiets liefert GeoSphere Fehler oder leere Werte
@@ -255,7 +250,6 @@ class RainData {
 
     // Antwort ist bei mehreren Orten eine Liste
     function onModelRing(code as Number, data as Dictionary or String or Null) as Void {
-        if (demo) { _busySince = 0; return; }
         var list = data as Object?;
         var offset = _ring == 0 ? 1 : 0;
         if (code == 200 && list instanceof Array && list.size() >= DIRS + offset) {
@@ -282,8 +276,7 @@ class RainData {
             }
             return;
         }
-        status = "Keine Daten (" + code + ")";
-        done();
+        fail(code);
     }
 
     // feine Modelle (1-2 km) nur grob in Mitteleuropa und Frankreich
@@ -318,7 +311,6 @@ class RainData {
 
     // amtliche Warnungen gibt es nur fuer Oesterreich
     function onWarnings(code as Number, data as Dictionary or String or Null) as Void {
-        if (demo) { return; }
         var list = [];
         if (code == 200 && data instanceof Dictionary && data["properties"] != null) {
             var warnings = data["properties"]["warnings"] as Array?;
@@ -332,7 +324,8 @@ class RainData {
                 }
             }
         }
-        _warnings = list;
+        // bei Stoerung die letzten Warnungen behalten (abgelaufene fallen ohnehin weg)
+        if (code >= 0 && code != 429 && code < 500) { _warnings = list; }
         WatchUi.requestUpdate();
         requestWeather();
     }
@@ -366,7 +359,7 @@ class RainData {
     }
 
     function onModelExtra(code as Number, data as Dictionary or String or Null) as Void {
-        if (demo || code != 200 || !(data instanceof Dictionary)) { return; }
+        if (code != 200 || !(data instanceof Dictionary)) { return; }
         var c = data["current"];
         var hourly = data["hourly"];
         if (c == null || hourly == null) { return; }
@@ -399,7 +392,7 @@ class RainData {
     }
 
     function onNow(code as Number, data as Dictionary or String or Null) as Void {
-        if (demo || code != 200 || !(data instanceof Dictionary)) { return; }
+        if (code != 200 || !(data instanceof Dictionary)) { return; }
         var stamps = data["timestamps"] as Array;
         var i = 0;
         var now = Time.now().value();
@@ -422,7 +415,6 @@ class RainData {
 
     // Gewitterhinweis aus C-LAEF: viel Energie (CAPE) und Niederschlag
     function onModel(code as Number, data as Dictionary or String or Null) as Void {
-        if (demo) { return; }
         if (code == 200 && data instanceof Dictionary) {
             var stamps = data["timestamps"] as Array;
             var cape = series(data, "cape");
@@ -450,7 +442,6 @@ class RainData {
     }
 
     function onOpenMeteo(code as Number, data as Dictionary or String or Null) as Void {
-        if (demo) { return; }
         if (code == 200 && data instanceof Dictionary && data["current"] != null) {
             _newExtra[:vis] = data["current"]["visibility"];
             _newExtra[:prob] = data["current"]["precipitation_probability"];
@@ -476,20 +467,22 @@ class RainData {
         warnIfNeeded();
         fillRadar();
         done();
-        if (!demo) { requestExtra(); }
+        requestExtra();
     }
 
     // Grundraster ins Radar uebernehmen, Zwischenpunkte nachladen
     private function fillRadar() as Void {
         if (grid.size() < RINGS || times.size() == 0) { return; }
-        // alte Werte nur behalten, solange die Zeitachse gleich ist
-        if (cells.size() == 0 || times[0] != _cellTime) {
+        // alte Werte behalten, solange Zeitachse und Standort gleich sind
+        if (cells.size() == 0 || times[0] != _cellTime || far(_lat, _lon, _cellLat, _cellLon)) {
             cells = [];
             for (var i = 0; i < R_KM.size(); i++) {
                 var ring = new [R_DIRS[i]];
                 cells.add(ring);
             }
             _cellTime = times[0];
+            _cellLat = _lat;
+            _cellLon = _lon;
         }
         for (var i = 0; i < RINGS; i++) {
             var target = BASE_RING[i];
@@ -502,7 +495,7 @@ class RainData {
             var base = BASE_RING.indexOf(i) >= 0;
             var every = R_DIRS[i] / DIRS;
             for (var k = 0; k < R_DIRS[i]; k++) {
-                if (!(base && k % every == 0)) { _queue.add([i, k]); }
+                if (!(base && k % every == 0) && cells[i][k] == null) { _queue.add([i, k]); }
             }
         }
         if (wide) { queueWide(); }
@@ -511,7 +504,9 @@ class RainData {
 
     private function queueWide() as Void {
         for (var i = 7; i < R_KM.size(); i++) {
-            for (var k = 0; k < R_DIRS[i]; k++) { _queue.add([i, k]); }
+            for (var k = 0; k < R_DIRS[i]; k++) {
+                if (cells[i][k] == null) { _queue.add([i, k]); }
+            }
         }
     }
 
@@ -548,15 +543,6 @@ class RainData {
 
     private function nextDetail() as Void {
         var now = Time.now().value();
-        if (demo) {
-            for (var i = 0; i < _queue.size(); i++) {
-                var p = _queue[i];
-                var east = R_KM[p[0]] * Math.sin(p[1] * 2 * Math.PI / R_DIRS[p[0]]);
-                cells[p[0]][p[1]] = demoValues(east);
-            }
-            _queue = [];
-            return;
-        }
         if (_queue.size() == 0 || (_detailSince != 0 && now - _detailSince < 60)) { return; }
         var n = _queue.size() < CHUNK ? _queue.size() : CHUNK;
         _chunk = _queue.slice(0, n);
@@ -593,7 +579,7 @@ class RainData {
 
     function onDetail(code as Number, data as Dictionary or String or Null) as Void {
         _detailSince = 0;
-        if (demo || cells.size() == 0) { return; }
+        if (cells.size() == 0) { return; }
         var any = data as Object?;
         if (code == 200) {
             if (any instanceof Array) {
@@ -799,7 +785,6 @@ class RainData {
 
     // Zeile fuer Seite 1: {:text, :level} oder null, wenn nichts zutrifft
     function warning() as Dictionary? {
-        if (demo) { return { :text => "Warnung: Gewitter", :level => 2 }; }
         var now = Time.now().value();
         var best = null;
         var rank = 0;
@@ -891,36 +876,5 @@ class RainData {
             ]);
         }
         _warned = soon;
-    }
-
-    // Testmodus: Regenfront aus Westen, 30 km/h
-    function toggleDemo() as Void {
-        demo = !demo;
-        reset();
-        if (!demo) {
-            refresh();
-            return;
-        }
-        var now = Time.now().value();
-        var t = [];
-        for (var i = 0; i < SLOTS; i++) { t.add(now + (i + 1) * 900); }
-        var g = [];
-        for (var r = 0; r < RINGS; r++) {
-            var ring = [];
-            for (var d = 0; d < DIRS; d++) {
-                ring.add(demoValues((r + 1) * RING_KM * Math.sin(d * 2 * Math.PI / DIRS)));
-            }
-            g.add(ring);
-        }
-        store(t, demoValues(0.0), g, "TEST");
-    }
-
-    private function demoValues(east) as Array {
-        var out = [];
-        for (var i = 0; i < SLOTS; i++) {
-            var depth = -12.0 + 7.5 * i - east;   // km hinter der Frontkante
-            out.add(depth >= 0 && depth < 15 ? (depth < 4 ? 0.3 : (depth < 10 ? 1.8 : 0.6)) : 0.0);
-        }
-        return out;
     }
 }
