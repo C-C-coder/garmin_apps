@@ -37,7 +37,7 @@ class TourApp extends Application.AppBase {
         map = new TourMap(self);
         _timer = new Toybox.Timer.Timer();
         _timer.start(method(:tick), 2000, true);
-        return [map, new TourMapDelegate(self)];
+        return [new StartView(), new StartDelegate(self)];
     }
 
     // laedt die naechste Kachel und rechnet neu, auch ohne neue GPS-Position
