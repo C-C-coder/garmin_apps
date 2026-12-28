@@ -1,92 +1,169 @@
 import Toybox.Application;
+import Toybox.Communications;
 import Toybox.Lang;
 import Toybox.Math;
+import Toybox.Time;
+import Toybox.WatchUi;
 
-// Liest den Code der Webseite: TC1;Start;Stufe;Probleme;Flags;Track;Stellen
+const BASE = "https://raw.githubusercontent.com/C-C-coder/garmin_apps/lawinen-data/";
+
+// Holt den Lawinenbericht zur GPS-Position und merkt ihn sich fuer offline
 class TourData {
-    var valid as Boolean = false;
+    var report as Dictionary?;
     var demo as Boolean = false;
-    var forceDemo as Boolean = false;
-    var sunset as String = "-";
-    var start as String = "";
-    var level as String = "0";
-    var problems as String = "";
-    var flags as String = "";
-    var track as Array = [];   // [lat, lon, hoehe]
-    var spots as Array = [];   // [lat, lon, staerke, typ]
+    var state as String = "suche GPS";
+    var offline as Boolean = false;
+    var lat as Double?;
+    var lon as Double?;
 
-    function initialize() { load(); }
+    private var _repLat as Double?;
+    private var _repLon as Double?;
+    private var _busy as Number = 0;      // Zeitpunkt der laufenden Anfrage
+    private var _tried as Number = 0;
+    private var _reqLat as Double = 0.0d;
+    private var _reqLon as Double = 0.0d;
 
-    function load() as Void {
-        valid = false;
-        track = [];
-        spots = [];
-        var code = Application.Properties.getValue("code");
-        demo = forceDemo || !(code instanceof String) || code.length() == 0;
-        if (demo) { code = demoCode(); }
-        var f = split(code, ";");
-        if (f.size() != 8 || !f[0].equals("TC1")) { return; }
-        start = f[1];
-        level = f[2];
-        problems = f[3];
-        flags = f[4];
-        sunset = f[5];
-        var t = split(f[6], " ");
-        for (var i = 0; i < t.size(); i++) {
-            var p = split(t[i], ",");
-            if (p.size() != 3 || p[0].toDouble() == null || p[1].toDouble() == null || p[2].toNumber() == null) { return; }
-            track.add([p[0].toDouble(), p[1].toDouble(), p[2].toNumber()]);
+    function initialize() { restore(); }
+
+    private function restore() as Void {
+        report = Application.Storage.getValue("rep") as Dictionary?;
+        var at = Application.Storage.getValue("at") as Array?;
+        if (at != null) {
+            _repLat = at[0];
+            _repLon = at[1];
         }
-        if (!f[7].equals("-")) {
-            var s = split(f[7], " ");
-            for (var i = 0; i < s.size(); i++) {
-                var p = split(s[i], ",");
-                // abgeschnittener Code darf nicht als gueltig gelten
-                if (p.size() != 4 || p[0].toDouble() == null || p[1].toDouble() == null || p[2].toNumber() == null) { return; }
-                spots.add([p[0].toDouble(), p[1].toDouble(), p[2].toNumber(), p[3]]);
-            }
-        }
-        valid = track.size() > 1;
+        offline = report != null;
     }
 
-    // erfundene Tour, nur um das Design zu zeigen
-    private function demoCode() as String {
-        return "TC1;2026-12-28T07:00;3;TA;-;16:14;" +
-            "47.2000,12.7000,1420 47.2030,12.7020,1510 47.2060,12.7025,1640 47.2085,12.7060,1720 " +
-            "47.2110,12.7075,1880 47.2140,12.7070,1960 47.2165,12.7100,2110 47.2190,12.7130,2190 " +
-            "47.2215,12.7135,2330 47.2240,12.7160,2480;" +
-            "47.2110,12.7075,1,A 47.2190,12.7130,2,T 47.2215,12.7135,2,T";
+    function toggleDemo() as Void {
+        demo = !demo;
+        if (demo) {
+            var now = Time.now().value();
+            report = {
+                "n" => "DEMO", "ps" => "27.12., 17:00", "from" => now - 3600, "to" => now + 36000, "ts" => "heute",
+                "lv" => [[2, 0, 1800], [3, 1800, 0]],
+                "pr" => [["T", "11100001", 1800, 0], ["A", "11000001", 2200, 0]],
+                "tx" => "ERFUNDENER BEISPIELTEXT\nFrischer Triebschnee oberhalb von 1800 m, vor allem in Rinnen, Mulden und hinter Geländekanten.\n\nSCHNEEDECKE\nNur zur Ansicht des Designs."
+            };
+            offline = false;
+        } else {
+            report = null;
+            restore();
+            _tried = 0;
+            update();
+        }
     }
 
-    private function split(s as String, sep as String) as Array {
-        var out = [];
-        var i = s.find(sep);
-        while (i != null) {
-            out.add(s.substring(0, i));
-            s = s.substring(i + 1, s.length());
-            i = s.find(sep);
-        }
-        out.add(s);
-        return out;
+    function distance(la as Double, lo as Double) as Float {
+        var north = (lat - la) * 111320.0;
+        var east = (lon - lo) * 111320.0 * Math.cos(la * Math.PI / 180);
+        return Math.sqrt(north * north + east * east).toFloat();
+    }
+
+    // Bericht stammt von mehr als 5 km entfernt und liess sich nicht erneuern
+    function elsewhere() as Boolean {
+        return !demo && lat != null && _repLat != null && distance(_repLat, _repLon) > 5000;
+    }
+
+    function expired() as Boolean {
+        return report != null && Time.now().value() > (report["to"] as Number);
+    }
+
+    function position(la as Double, lo as Double) as Void {
+        lat = la;
+        lon = lo;
+        update();
+    }
+
+    function refresh() as Void {
+        _tried = 0;
+        _busy = 0;
+        update();
+    }
+
+    // neu laden bei 1 km Ortswechsel oder nach 30 min, nach Fehlern fruehestens nach 1 min
+    private function update() as Void {
+        if (demo || lat == null) { return; }
+        var now = Time.now().value();
+        if (_busy != 0 && now - _busy < 60) { return; }
+        var fresh = report != null && !offline && _repLat != null && distance(_repLat, _repLon) < 1000 && now - _tried < 1800;
+        if (fresh || (_tried != 0 && now - _tried < 60)) { return; }
+        _busy = now;
+        _tried = now;
+        _reqLat = lat;
+        _reqLon = lon;
+        if (report == null) { state = "lade Bericht"; }
+        var key = ((lat * 100).toNumber() / 20) + "_" + ((lon * 100).toNumber() / 20);
+        get("t/" + key + ".json", method(:onTile));
+    }
+
+    private function get(path as String, callback) as Void {
+        Communications.makeWebRequest(BASE + path, null, {
+            :method => Communications.HTTP_REQUEST_METHOD_GET,
+            :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+        }, callback);
+    }
+
+    private function fail(text as String) as Void {
+        _busy = 0;
+        offline = true;
+        state = text;
+        WatchUi.requestUpdate();
+    }
+
+    // Standort ohne Bericht: alten Bericht nicht weiter zeigen
+    private function none(text as String) as Void {
+        _busy = 0;
+        report = null;
+        offline = false;
+        state = text;
+        Application.Storage.deleteValue("rep");
+        Application.Storage.deleteValue("at");
+        _repLat = null;
+        WatchUi.requestUpdate();
+    }
+
+    function onTile(code as Number, data as Dictionary or String or Null) as Void {
+        if (demo) { _busy = 0; return; }
+        if (code == 404) { none("keine Warnregion"); return; }
+        if (code != 200 || !(data instanceof Dictionary)) { fail("Fehler " + code); return; }
+        var cells = data["c"] as String;
+        var i = ((_reqLat * 100).toNumber() % 20) * 20 + (_reqLon * 100).toNumber() % 20;
+        var n = (cells.substring(i, i + 1).toCharArray()[0] as Char).toNumber() - 49;
+        if (n < 0) { none("keine Warnregion"); return; }
+        get("r/" + (data["r"] as Array)[n] + ".json", method(:onReport));
+    }
+
+    function onReport(code as Number, data as Dictionary or String or Null) as Void {
+        if (demo) { _busy = 0; return; }
+        if (code == 404) { none("kein Bericht"); return; }
+        if (code != 200 || !(data instanceof Dictionary)) { fail("Fehler " + code); return; }
+        _busy = 0;
+        offline = false;
+        report = data;
+        _repLat = _reqLat;
+        _repLon = _reqLon;
+        Application.Storage.setValue("rep", data as Dictionary);
+        Application.Storage.setValue("at", [_reqLat, _reqLon]);
+        WatchUi.requestUpdate();
     }
 
     static function name(t as String) as String {
         if (t.equals("N")) { return "Neuschnee"; }
         if (t.equals("T")) { return "Triebschnee"; }
-        if (t.equals("V")) { return "Wind: Triebschnee?"; }
         if (t.equals("A")) { return "Altschnee"; }
         if (t.equals("W")) { return "Nassschnee"; }
         if (t.equals("G")) { return "Gleitschnee"; }
-        if (t.equals("C")) { return "Wechten"; }
-        return t;
+        return "Wechten";
     }
 
-    // [Meter, Grad] von a nach b
-    static function vector(lat as Double, lon as Double, lat2 as Double, lon2 as Double) as Array {
-        var north = (lat2 - lat) * 111320.0;
-        var east = (lon2 - lon) * 111320.0 * Math.cos(lat * Math.PI / 180);
-        var deg = Math.atan2(east, north) * 180 / Math.PI;
-        if (deg < 0) { deg += 360; }
-        return [Math.sqrt(north * north + east * east), deg];
+    // -1 = Waldgrenze
+    static function band(lo as Number, hi as Number) as String {
+        var a = lo == -1 ? "Waldgrenze" : lo + " m";
+        var b = hi == -1 ? "Waldgrenze" : hi + " m";
+        if (lo != 0 && hi != 0) { return a + " - " + b; }
+        if (lo != 0) { return "ab " + a; }
+        if (hi != 0) { return "bis " + b; }
+        return "alle Höhen";
     }
 }

@@ -24,7 +24,7 @@ const LONG={new_snow:'Neuschnee',wind_slab:'Triebschnee',persistent_weak_layers:
 const DIRS=['N','NE','E','SE','S','SW','W','NW'], DE=['N','NO','O','SO','S','SW','W','NW'];
 const height=v=>v===undefined?0:v==='treeline'?-1:parseInt(v)||0;
 const range=e=>!e?'':[e.lowerBound&&'ab '+(e.lowerBound==='treeline'?'Waldgrenze':e.lowerBound+' m'),e.upperBound&&'bis '+(e.upperBound==='treeline'?'Waldgrenze':e.upperBound+' m')].filter(Boolean).join(' ');
-const clean=s=>String(s??'').replace(/<br\s*\/?>/gi,'\n').replace(/<[^>]+>/g,'').replace(/&nbsp;/g,' ').trim();
+const clean=s=>String(s??'').replace(/<br\s*\/?>|<\/(p|h\d|li|div|tr)>/gi,'\n').replace(/<[^>]+>/g,'').replace(/&nbsp;/g,' ').trim();
 export function compact(id,b){const from=b.validTime?.startTime,to=b.validTime?.endTime,T=[];
  const add=(title,...s)=>{const t=[...new Set(s.map(clean).filter(Boolean))].join('\n');if(t)T.push(title.toUpperCase()+'\n'+t);};
  add('Gefahrenstufe',(b.dangerRatings||[]).map(r=>`${LEVEL[r.mainValue]??'-'} ${NAME[r.mainValue]??'keine Einstufung'} ${range(r.elevation)}${r.validTimePeriod==='later'?' (später)':r.validTimePeriod==='earlier'?' (früher)':''}`).join('\n'));

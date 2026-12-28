@@ -1,18 +1,14 @@
 import Toybox.Activity;
 import Toybox.ActivityRecording;
 import Toybox.Application;
-import Toybox.Attention;
 import Toybox.Lang;
 import Toybox.Position;
 import Toybox.WatchUi;
 
 class TourApp extends Application.AppBase {
     var data as TourData?;
-    var lat as Double?;
-    var lon as Double?;
-    var heading as Float = 0.0;
+    var altitude as Float?;
     var session as ActivityRecording.Session?;
-    private var _warned as Dictionary = {};
 
     function initialize() { AppBase.initialize(); }
 
@@ -25,12 +21,6 @@ class TourApp extends Application.AppBase {
         Position.enableLocationEvents(Position.LOCATION_DISABLE, method(:onPosition));
     }
 
-    function onSettingsChanged() as Void {
-        if (data != null) { data.load(); }
-        _warned = {};
-        WatchUi.requestUpdate();
-    }
-
     function getInitialView() {
         data = new TourData();
         var view = new TourView(self);
@@ -39,33 +29,10 @@ class TourApp extends Application.AppBase {
 
     function onPosition(info as Position.Info) as Void {
         if (info.position == null) { return; }
+        altitude = info.altitude;
         var d = info.position.toDegrees();
-        lat = d[0];
-        lon = d[1];
-        if (info.heading != null) { heading = info.heading; }
-        warn();
+        data.position(d[0], d[1]);
         WatchUi.requestUpdate();
-    }
-
-    // Vibration einmal je Stelle, ab 100 m Abstand
-    private function warn() as Void {
-        if (data == null || !data.valid || data.demo) { return; }
-        var alarm = false;
-        for (var i = 0; i < data.spots.size(); i++) {
-            var s = data.spots[i];
-            if (_warned[i] == null && TourData.vector(lat, lon, s[0], s[1])[0] < 100) {
-                _warned[i] = true;
-                alarm = true;
-            }
-        }
-        if (alarm && Attention has :vibrate) {
-            Attention.vibrate([new Attention.VibeProfile(100, 700), new Attention.VibeProfile(0, 300), new Attention.VibeProfile(100, 700)]);
-        }
-    }
-
-    function toggleDemo() as Void {
-        data.forceDemo = !data.forceDemo;
-        onSettingsChanged();
     }
 
     function toggleRecording() as Void {
