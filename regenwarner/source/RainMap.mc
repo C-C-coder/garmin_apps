@@ -5,7 +5,10 @@ import Toybox.Position;
 import Toybox.System;
 import Toybox.WatchUi;
 
-// Regen als Punkte auf der Garmin-Karte, Norden oben
+// Regen als Flaechen ueber der Garmin-Karte, Norden oben
+
+// so viele km zeigt die Karte in der Breite (am Foto der fenix 8 ausgemessen)
+const MAP_KM = 53.5;
 class RainMap extends WatchUi.MapView {
     private var _data as RainData;
     private var _step as Number = 0;
@@ -34,45 +37,66 @@ class RainMap extends WatchUi.MapView {
         });
     }
 
-    private function marker(location as Position.Location, icon) as WatchUi.MapMarker {
-        var m = new WatchUi.MapMarker(location);
-        m.setIcon(WatchUi.loadResource(icon), 9, 9);
-        return m;
-    }
-
-    private function dot(v) {
-        if (v < 0.2) { return Rez.Drawables.Dot1; }
-        if (v < 1.0) { return Rez.Drawables.Dot2; }
-        if (v < 2.5) { return Rez.Drawables.Dot3; }
-        return Rez.Drawables.Dot4;
-    }
-
+    // nur der eigene Standort ist ein echter Kartenmarker
     private function mark() as Void {
-        clear();
+        var m = new WatchUi.MapMarker(at(0.0, 0.0));
+        m.setIcon(WatchUi.loadResource(Rez.Drawables.Me), 9, 9);
+        setMapMarker(m);
+    }
+
+    // halbtransparent, damit Orte und Strassen lesbar bleiben
+    private function fillColor(v) as Number {
+        if (v < 0.2) { return Graphics.createColor(90, 0, 190, 255); }
+        if (v < 1.0) { return Graphics.createColor(110, 0, 70, 255); }
+        if (v < 2.5) { return Graphics.createColor(130, 255, 200, 0); }
+        return Graphics.createColor(150, 255, 0, 0);
+    }
+
+    // Ringsektoren aus den Radarpunkten
+    private function drawAreas(dc as Graphics.Dc) as Void {
         var slot = _data.firstSlot() + _step;
-        var markers = [] as Array<WatchUi.MapMarker>;
-        for (var r = 0; r < _data.grid.size(); r++) {
-            for (var d = 0; d < DIRS; d++) {
-                var vals = _data.grid[r][d] as Array;
-                if (slot < vals.size() && vals[slot] >= WET) {
-                    markers.add(marker(at((r + 1) * RING_KM, d * 360.0 / DIRS), dot(vals[slot])));
-                }
+        var cx = dc.getWidth() / 2.0;
+        var cy = dc.getHeight() / 2.0;
+        var ppk = dc.getWidth() / MAP_KM;
+        for (var r = 0; r < 7 && r < _data.cells.size(); r++) {
+            var inner = R_IN[r] * ppk;
+            var outer = (r == 6 ? 22.5 : R_OUT[r]) * ppk;
+            var half = Math.PI / R_DIRS[r];
+            for (var d = 0; d < R_DIRS[r]; d++) {
+                var vals = _data.cells[r][d] as Array?;
+                if (vals == null || slot >= vals.size() || vals[slot] < WET) { continue; }
+                var mid = d * 2 * Math.PI / R_DIRS[r];
+                var s1 = Math.sin(mid - half);
+                var c1 = Math.cos(mid - half);
+                var s2 = Math.sin(mid);
+                var c2 = Math.cos(mid);
+                var s3 = Math.sin(mid + half);
+                var c3 = Math.cos(mid + half);
+                dc.setFill(fillColor(vals[slot]));
+                dc.fillPolygon([
+                    [cx + inner * s1, cy - inner * c1], [cx + outer * s1, cy - outer * c1],
+                    [cx + outer * s2, cy - outer * c2], [cx + outer * s3, cy - outer * c3],
+                    [cx + inner * s3, cy - inner * c3], [cx + inner * s2, cy - inner * c2]
+                ]);
             }
         }
-        var rainHere = slot < _data.center.size() && _data.center[slot] >= WET;
-        markers.add(marker(at(0.0, 0.0), rainHere ? dot(_data.center[slot]) : Rez.Drawables.Me));
-        setMapMarker(markers);
+        if (slot < _data.center.size() && _data.center[slot] >= WET) {
+            dc.setFill(fillColor(_data.center[slot]));
+            dc.fillCircle(cx, cy, R_IN[0] * ppk);
+        }
+        dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.drawCircle(cx, cy, 20 * ppk);
     }
 
     function stepTime() as Void {
         _step++;
         if (_data.firstSlot() + _step >= _data.times.size()) { _step = 0; }
-        mark();
         WatchUi.requestUpdate();
     }
 
     function onUpdate(dc as Graphics.Dc) as Void {
         MapView.onUpdate(dc);
+        drawAreas(dc);
         var label = _step == 0 ? "jetzt" : "+" + (_step * 15) + "'";
         if (_data.demo) { label = "TEST " + label; }
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_BLACK);

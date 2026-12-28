@@ -669,6 +669,37 @@ class RainData {
         return best;
     }
 
+    // staerkstes 15-Minuten-Intervall in der ersten Stunde ab Regenbeginn
+    private function peak(vals as Array) as Float {
+        var i = onset(vals);
+        var max = 0.0;
+        if (i == null) { return max; }
+        for (var k = i; k < i + 4 && k < vals.size(); k++) {
+            if (vals[k] > max) { max = vals[k]; }
+        }
+        return max;
+    }
+
+    // mm je 15 min -> Bezeichnung, gleiche Stufen wie die Farben
+    private function intensity(v as Float) as String {
+        if (v < 0.2) { return "Niesel"; }
+        if (v < 1.0) { return "Leichter Regen"; }
+        if (v < 2.5) { return "Regen"; }
+        return "Starkregen";
+    }
+
+    // Staerke am Standort, sonst aus der Richtung, aus der die Front kommt
+    function rainName(front as Dictionary?) as String {
+        var max = peak(center);
+        if (max < WET && front != null) {
+            for (var r = 0; r < grid.size(); r++) {
+                var p = peak(grid[r][front[:dir]] as Array);
+                if (p > max) { max = p; }
+            }
+        }
+        return intensity(max);
+    }
+
     // naechster Punkt, an dem es gerade regnet: {:dir, :km} oder null
     function nearestRain() as Dictionary? {
         var i = firstSlot();

@@ -82,6 +82,17 @@ class RainView extends WatchUi.View {
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
     }
 
+    // groesste Schrift, die an dieser Stelle noch ins runde Display passt
+    private function fit(dc as Graphics.Dc, y, s as String, color) as Void {
+        var h = dc.getHeight();
+        var off = (y - h / 2.0).abs() + h * 0.04;
+        var room = 2 * Math.sqrt(h * h / 4.0 - off * off) * 0.94;
+        var font = Graphics.FONT_MEDIUM;
+        if (dc.getTextWidthInPixels(s, font) > room) { font = Graphics.FONT_SMALL; }
+        if (dc.getTextWidthInPixels(s, font) > room) { font = Graphics.FONT_XTINY; }
+        text(dc, y, font, s, color);
+    }
+
     private function drawDots(dc as Graphics.Dc) as Void {
         for (var i = 0; i < PAGES; i++) {
             dc.setColor(i == page ? Graphics.COLOR_WHITE : Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
@@ -100,28 +111,29 @@ class RainView extends WatchUi.View {
         }
         var m = _data.minutesUntilRain();
         var front = _data.front();
-        var head = "Trocken";
+        if (m == null && front != null) { m = front[:min] as Number; }
         if (m != null) {
-            head = m == 0 ? "Regen jetzt" : "Regen in " + m + "'";
-        } else if (front != null) {
-            head = "Front in " + front[:min] + "'";
-        }
-        text(dc, h * 0.15, Graphics.FONT_MEDIUM, head, Graphics.COLOR_WHITE);
-
-        if (front != null) {
-            text(dc, h * 0.26, Graphics.FONT_XTINY,
-                "Front aus " + COMPASS[front[:dir]] + ", ~" + front[:speed] + " km/h", Graphics.COLOR_YELLOW);
-        } else if (_data.grid.size() > 0) {
-            var near = _data.nearestRain();
-            var info = near == null ? "20 km Umkreis trocken"
-                : "Regen " + near[:km] + " km " + COMPASS[near[:dir]];
-            text(dc, h * 0.26, Graphics.FONT_XTINY, info, Graphics.COLOR_LT_GRAY);
+            var now = _data.minutesUntilRain() == 0;
+            var when = now ? "jetzt" : (m == 0 ? "in Kürze" : "in ~" + m + " min");
+            fit(dc, h * 0.14, _data.rainName(front), Graphics.COLOR_WHITE);
+            fit(dc, h * 0.25, when, Graphics.COLOR_WHITE);
+            if (front != null) {
+                text(dc, h * 0.35, Graphics.FONT_XTINY, "Front aus " + COMPASS[front[:dir]], Graphics.COLOR_YELLOW);
+            }
+        } else {
+            text(dc, h * 0.16, Graphics.FONT_MEDIUM, "Trocken", Graphics.COLOR_WHITE);
+            if (_data.grid.size() > 0) {
+                var near = _data.nearestRain();
+                var info = near == null ? "20 km Umkreis trocken"
+                    : "Regen " + near[:km] + " km " + COMPASS[near[:dir]];
+                text(dc, h * 0.28, Graphics.FONT_XTINY, info, Graphics.COLOR_LT_GRAY);
+            }
         }
 
         var left = w * 0.14;
         var step = w * 0.72 / SLOTS;
         var base = h * 0.66;
-        var maxH = h * 0.30;
+        var maxH = h * 0.23;
         for (var i = first; i < _data.center.size() && i - first < SLOTS; i++) {
             var v = _data.center[i];
             if (v < WET) { continue; }
