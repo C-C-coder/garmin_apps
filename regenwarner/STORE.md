@@ -9,7 +9,7 @@ Regenwarner zeigt auf der Uhr, ob und wann Niederschlag an deinen Standort kommt
 - Temperatur, Wind, Böen, Sicht und Gewitterhinweis
 - Amtliche Wetterwarnungen für Österreich und Hinweise aus Modelldaten
 
-Am genauesten in Österreich und Umgebung (GeoSphere Austria), sonst in Europa mit Modelldaten von Open-Meteo. Die App ist gratis, ohne Werbung und braucht eine Verbindung zum Handy. Nur Deutsch.
+Am genauesten in Österreich und Umgebung (GeoSphere Austria), sonst in Europa mit Modelldaten von Open-Meteo. Für fenix 7, fenix 8, fenix E, epix (Gen 2 und Pro) sowie Forerunner 955, 965 und 970. Die App ist gratis, ohne Werbung und braucht eine Verbindung zum Handy. Nur Deutsch.
 
 Kein amtlicher Warndienst. Alle Angaben ohne Gewähr, nicht als alleinige Grundlage für Entscheidungen am Berg verwenden.
 
