@@ -124,7 +124,7 @@ class TourMap extends WatchUi.MapView {
         // Warnung
         if (d.stale) {
             box(dc, h * 0.31, "KEIN GPS", Graphics.COLOR_RED);
-            box(dc, h * 0.41, "Position von " + d.fixTime(), Graphics.COLOR_DK_GRAY);
+            box(dc, h * 0.41, "Letzter Standort " + d.fixTime(), Graphics.COLOR_DK_GRAY);
         }
         if (_app.alarm == 2) { box(dc, h * 0.31, "GEFAHRENHANG", Graphics.COLOR_RED); }
         else if (_app.alarm == 1) { box(dc, h * 0.31, "GEFAHR VON OBEN", Graphics.COLOR_ORANGE); }
