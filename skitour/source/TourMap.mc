@@ -97,7 +97,7 @@ class TourMap extends WatchUi.MapView {
         if (d.lat != null) { overlay(dc); }
         dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
         dc.fillCircle(w / 2, h / 2, 11);
-        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        dc.setColor(d.stale ? Graphics.COLOR_LT_GRAY : Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.fillCircle(w / 2, h / 2, 7);
 
         // oben: Gefahrenstufe und Zustand
@@ -122,6 +122,10 @@ class TourMap extends WatchUi.MapView {
             box(dc, h * 0.21, "Gelände " + d.ground.have + "/" + d.ground.want, Graphics.COLOR_DK_GRAY);
         }
         // Warnung
+        if (d.stale) {
+            box(dc, h * 0.31, "KEIN GPS", Graphics.COLOR_RED);
+            box(dc, h * 0.41, "Position von " + d.fixTime(), Graphics.COLOR_DK_GRAY);
+        }
         if (_app.alarm == 2) { box(dc, h * 0.31, "GEFAHRENHANG", Graphics.COLOR_RED); }
         else if (_app.alarm == 1) { box(dc, h * 0.31, "GEFAHR VON OBEN", Graphics.COLOR_ORANGE); }
         // unten: Neigung

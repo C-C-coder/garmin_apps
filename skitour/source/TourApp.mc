@@ -29,6 +29,7 @@ class TourApp extends Application.AppBase {
     }
 
     function onStop(state) as Void {
+        if (data != null && data.lat != null && !data.test && !data.stale) { data.save(data.lat, data.lon); }
         stopRecording();
         Position.enableLocationEvents(Position.LOCATION_DISABLE, method(:onPosition));
         if (_timer != null) { _timer.stop(); }
@@ -44,6 +45,11 @@ class TourApp extends Application.AppBase {
 
     // laedt die naechste Kachel und rechnet neu, auch ohne neue GPS-Position
     function tick() as Void {
+        // seit 20 s keine brauchbare Position: als veraltet kennzeichnen
+        if (data.lat != null && !data.test && !data.stale && Toybox.Time.now().value() - data.fixAt > 20) {
+            data.stale = true;
+            data.save(data.lat, data.lon);
+        }
         if (data.lat != null) {
             data.position(data.lat, data.lon);
             analyse();
@@ -52,10 +58,10 @@ class TourApp extends Application.AppBase {
     }
 
     function onPosition(info as Position.Info) as Void {
-        if (info.position == null || data.test) { return; }
+        if (info.position == null || data.test || info.accuracy < Position.QUALITY_POOR) { return; }
         altitude = info.altitude;
         var d = info.position.toDegrees();
-        data.position(d[0], d[1]);
+        data.fix(d[0], d[1]);
         analyse();
         map.center();
         WatchUi.requestUpdate();
@@ -67,6 +73,12 @@ class TourApp extends Application.AppBase {
         here = data.ground.at(lat, lon);
         above = null;
         aboveDanger = 0;
+        // alte Position: weder Neigung noch Warnung anzeigen
+        if (data.stale) {
+            here = null;
+            alarm = 0;
+            return;
+        }
         var east = 111320.0 * Math.cos(lat * Math.PI / 180);
         // 8 Richtungen, bis 390 m: zaehlt nur, was in meine Richtung abfaellt
         for (var dir = 0; dir < 8; dir++) {

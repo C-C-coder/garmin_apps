@@ -2,7 +2,9 @@ import Toybox.Application;
 import Toybox.Communications;
 import Toybox.Lang;
 import Toybox.Math;
+import Toybox.Position;
 import Toybox.Time;
+import Toybox.Time.Gregorian;
 import Toybox.WatchUi;
 
 const BASE = "https://raw.githubusercontent.com/C-C-coder/garmin_apps/lawinen-data/";
@@ -16,6 +18,9 @@ class TourData {
     var offline as Boolean = false;
     var lat as Double?;
     var lon as Double?;
+    var stale as Boolean = false;         // Position ist nur die letzte bekannte
+    var fixAt as Number = 0;              // Zeitpunkt dieser Position
+    private var _saved as Number = 0;
 
     private var _repLat as Double?;
     private var _repLon as Double?;
@@ -24,7 +29,55 @@ class TourData {
     private var _reqLat as Double = 0.0d;
     private var _reqLon as Double = 0.0d;
 
-    function initialize() { restore(); }
+    function initialize() {
+        restore();
+        lastKnown();
+    }
+
+    // ohne GPS: zuletzt gespeicherte Position, sonst die der Uhr
+    private function lastKnown() as Void {
+        var p = Application.Storage.getValue("pos") as Array?;
+        if (p != null) {
+            lat = p[0];
+            lon = p[1];
+            fixAt = p[2];
+            stale = true;
+            return;
+        }
+        var info = Position.getInfo();
+        if (info.position != null && info.accuracy != Position.QUALITY_NOT_AVAILABLE) {
+            var d = info.position.toDegrees();
+            lat = d[0];
+            lon = d[1];
+            fixAt = info.when != null ? info.when.value() : 0;
+            stale = true;
+        }
+    }
+
+    // frische GPS-Position
+    function fix(la as Double, lo as Double) as Void {
+        stale = false;
+        fixAt = Time.now().value();
+        if (fixAt - _saved >= 60) {
+            _saved = fixAt;
+            save(la, lo);
+        }
+        position(la, lo);
+    }
+
+    function save(la as Double, lo as Double) as Void {
+        try { Application.Storage.setValue("pos", [la, lo, fixAt]); } catch (e) {}
+    }
+
+    // "14:32", an anderen Tagen mit Datum
+    function fixTime() as String {
+        if (fixAt == 0) { return "?"; }
+        var t = Gregorian.info(new Time.Moment(fixAt), Time.FORMAT_SHORT);
+        var n = Gregorian.info(Time.now(), Time.FORMAT_SHORT);
+        var s = t.hour.format("%02d") + ":" + t.min.format("%02d");
+        if (t.day != n.day || t.month != n.month) { s = t.day + "." + t.month + ". " + s; }
+        return s;
+    }
 
     private function restore() as Void {
         report = Application.Storage.getValue("rep") as Dictionary?;
@@ -41,6 +94,7 @@ class TourData {
         test = !test;
         report = null;
         lat = null;
+        stale = false;
         _tried = 0;
         _busy = 0;
         if (test) {
@@ -48,6 +102,7 @@ class TourData {
         } else {
             restore();
             state = "suche GPS";
+            lastKnown();
         }
     }
 

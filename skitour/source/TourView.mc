@@ -129,6 +129,9 @@ class TourView extends WatchUi.View {
         if (_app.data.lat != null) {
             text(dc, c, h * 0.60, Graphics.FONT_SMALL, _app.data.lat.format("%.5f"), Graphics.COLOR_WHITE);
             text(dc, c, h * 0.72, Graphics.FONT_SMALL, _app.data.lon.format("%.5f"), Graphics.COLOR_WHITE);
+            if (_app.data.stale) {
+                text(dc, c, h * 0.84, Graphics.FONT_XTINY, "ALT, von " + _app.data.fixTime(), Graphics.COLOR_ORANGE);
+            }
         } else {
             text(dc, c, h * 0.66, Graphics.FONT_SMALL, "suche GPS", Graphics.COLOR_ORANGE);
         }
