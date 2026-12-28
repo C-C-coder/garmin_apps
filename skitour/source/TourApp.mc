@@ -10,6 +10,7 @@ class TourApp extends Application.AppBase {
     var data as TourData?;
     var lat as Double?;
     var lon as Double?;
+    var heading as Float = 0.0;
     var session as ActivityRecording.Session?;
     private var _warned as Dictionary = {};
 
@@ -41,13 +42,14 @@ class TourApp extends Application.AppBase {
         var d = info.position.toDegrees();
         lat = d[0];
         lon = d[1];
+        if (info.heading != null) { heading = info.heading; }
         warn();
         WatchUi.requestUpdate();
     }
 
     // Vibration einmal je Stelle, ab 100 m Abstand
     private function warn() as Void {
-        if (data == null || !data.valid) { return; }
+        if (data == null || !data.valid || data.demo) { return; }
         var alarm = false;
         for (var i = 0; i < data.spots.size(); i++) {
             var s = data.spots[i];
@@ -59,6 +61,11 @@ class TourApp extends Application.AppBase {
         if (alarm && Attention has :vibrate) {
             Attention.vibrate([new Attention.VibeProfile(100, 700), new Attention.VibeProfile(0, 300), new Attention.VibeProfile(100, 700)]);
         }
+    }
+
+    function toggleDemo() as Void {
+        data.forceDemo = !data.forceDemo;
+        onSettingsChanged();
     }
 
     function toggleRecording() as Void {
