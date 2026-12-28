@@ -417,10 +417,17 @@ class RainData {
         var x = {
             :t => c["temperature_2m"], :rh => c["relative_humidity_2m"],
             :ff => c["wind_speed_10m"], :fx => c["wind_gusts_10m"], :dd => c["wind_direction_10m"],
-            :vis => c["visibility"], :prob => c["precipitation_probability"], :thunder => -1,
+            :vis => c["visibility"], :prob => c["precipitation_probability"],
             :src => "Open-Meteo",
             :stamps => hourly["time"], :codes => hourly["weather_code"]
         };
+        x[:thunder] = thunderFrom(hourly);
+        extra = x;
+        WatchUi.requestUpdate();
+    }
+
+    // Minuten bis zum Gewitter laut Open-Meteo, -1 = keines in 3 Stunden
+    private function thunderFrom(hourly) as Number {
         var t = hourly["time"] as Array;
         var now = Time.now().value();
         for (var i = 0; i < t.size(); i++) {
@@ -430,12 +437,10 @@ class RainData {
             var cape = hourly["cape"][i];
             var prob = hourly["precipitation_probability"][i];
             if ((wc != null && wc >= 95) || (cape != null && prob != null && cape >= 1000 && prob >= 30)) {
-                x[:thunder] = ahead > 0 ? ahead / 60 : 0;
-                break;
+                return ahead > 0 ? ahead / 60 : 0;
             }
         }
-        extra = x;
-        WatchUi.requestUpdate();
+        return -1;
     }
 
     private function series(data as Dictionary, name as String) as Array {
@@ -487,7 +492,11 @@ class RainData {
             {
                 "latitude" => _lat.format("%.4f"),
                 "longitude" => _lon.format("%.4f"),
-                "current" => "visibility,precipitation_probability"
+                "current" => "visibility,precipitation_probability",
+                // Ersatz fuers Gewitter, falls C-LAEF nicht antwortet
+                "hourly" => "weather_code,cape,precipitation_probability",
+                "forecast_hours" => 4,
+                "timeformat" => "unixtime"
             },
             options(), method(:onOpenMeteo));
     }
@@ -496,6 +505,9 @@ class RainData {
         if (code == 200 && data instanceof Dictionary && data["current"] != null) {
             _newExtra[:vis] = data["current"]["visibility"];
             _newExtra[:prob] = data["current"]["precipitation_probability"];
+        }
+        if (_newExtra[:thunder] == null && code == 200 && data instanceof Dictionary && data["hourly"] != null) {
+            _newExtra[:thunder] = thunderFrom(data["hourly"]);
         }
         extra = _newExtra;
         WatchUi.requestUpdate();
