@@ -53,7 +53,7 @@ class Ground {
         _busy = now;
         Communications.makeWebRequest(GROUND + next + ".json", null, {
             :method => Communications.HTTP_REQUEST_METHOD_GET,
-            :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+            :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_TEXT_PLAIN
         }, method(:onTile));
     }
 
@@ -71,12 +71,13 @@ class Ground {
         Application.Storage.setValue("tiles", left);
     }
 
-    function onTile(code as Number, data as Dictionary or String or Null) as Void {
+    function onTile(code as Number, body as Dictionary or String or Null) as Void {
         _busy = 0;
+        var data = code == 200 ? Json.tile(body) : null;
         var key = _want as String;
         if (code == 404) {
             _missing[key] = true;
-        } else if (code == 200 && data instanceof Dictionary) {
+        } else if (data != null) {
             try {
                 Application.Storage.setValue(key, data as Dictionary);
                 var keys = Application.Storage.getValue("tiles") as Array?;

@@ -155,7 +155,7 @@ class TourData {
     private function get(path as String, callback) as Void {
         Communications.makeWebRequest(BASE + path, null, {
             :method => Communications.HTTP_REQUEST_METHOD_GET,
-            :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+            :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_TEXT_PLAIN
         }, callback);
     }
 
@@ -180,9 +180,10 @@ class TourData {
         WatchUi.requestUpdate();
     }
 
-    function onTile(code as Number, data as Dictionary or String or Null) as Void {
+    function onTile(code as Number, body as Dictionary or String or Null) as Void {
         if (code == 404) { none("keine Warnregion"); return; }
-        if (code != 200 || !(data instanceof Dictionary)) { fail("Fehler " + code); return; }
+        var data = code == 200 ? Json.object(body) : null;
+        if (data == null || data["c"] == null) { fail("Fehler " + code); return; }
         var cells = data["c"] as String;
         var i = ((_reqLat * 100).toNumber() % 20) * 20 + (_reqLon * 100).toNumber() % 20;
         var n = (cells.substring(i, i + 1).toCharArray()[0] as Char).toNumber() - 49;
@@ -190,9 +191,10 @@ class TourData {
         get("r/" + (data["r"] as Array)[n] + ".json", method(:onReport));
     }
 
-    function onReport(code as Number, data as Dictionary or String or Null) as Void {
+    function onReport(code as Number, body as Dictionary or String or Null) as Void {
         if (code == 404) { none("kein Bericht"); return; }
-        if (code != 200 || !(data instanceof Dictionary)) { fail("Fehler " + code); return; }
+        var data = code == 200 ? Json.object(body) : null;
+        if (data == null || data["pr"] == null || data["tx"] == null) { fail("Fehler " + code); return; }
         _busy = 0;
         offline = false;
         report = data;
