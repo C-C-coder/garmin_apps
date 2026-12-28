@@ -35,7 +35,6 @@ class RainData {
     var demo as Boolean = false;
     var forceModel as Boolean = false;   // nur zum Testen des Fallbacks
     private var _warnings as Array = [];     // amtlich: [art, stufe, start, ende]
-    private var _official as Boolean = false;
 
     var cells as Array = [];       // cells[ring][richtung] = Werte oder null
     var wide as Boolean = false;   // 50-km-Radius
@@ -133,7 +132,6 @@ class RainData {
         grid = [];
         extra = null;
         _warnings = [];
-        _official = false;
         source = "";
         status = "Suche GPS...";
         _busySince = 0;
@@ -321,12 +319,10 @@ class RainData {
     // amtliche Warnungen gibt es nur fuer Oesterreich
     function onWarnings(code as Number, data as Dictionary or String or Null) as Void {
         if (demo) { return; }
-        _official = false;
         var list = [];
         if (code == 200 && data instanceof Dictionary && data["properties"] != null) {
             var warnings = data["properties"]["warnings"] as Array?;
             if (warnings != null) {
-                _official = true;
                 for (var i = 0; i < warnings.size(); i++) {
                     var p = warnings[i]["properties"];
                     var raw = p == null ? null : p["rawinfo"];
@@ -794,6 +790,13 @@ class RainData {
         return type >= 1 && type <= 7 ? names[type - 1] : "Unwetter";
     }
 
+    // gefuehlte Temperatur nach der Windchill-Formel, ff in m/s
+    private function windChill(t, ff) as Float? {
+        if (t == null || ff == null || t > 10 || ff * 3.6 < 5) { return null; }
+        var v = Math.pow(ff * 3.6, 0.16);
+        return (13.12 + 0.6215 * t - 11.37 * v + 0.3965 * t * v).toFloat();
+    }
+
     // Zeile fuer Seite 1: {:text, :level} oder null, wenn nichts zutrifft
     function warning() as Dictionary? {
         if (demo) { return { :text => "Warnung: Gewitter", :level => 2 }; }
@@ -801,12 +804,12 @@ class RainData {
         var best = null;
         var rank = 0;
         var count = 0;
-        var ice = false;
+        var official = [];   // amtlich gemeldete Arten
         for (var i = 0; i < _warnings.size(); i++) {
             var w = _warnings[i] as Array;
             if (w[3] < now || w[2] > now + 86400) { continue; }
             count++;
-            if (w[0] == 4) { ice = true; }
+            official.add(w[0]);
             var score = (w[2] <= now ? 10 : 0) + w[1];   // laufende vor kommenden
             if (score > rank) { rank = score; best = w; }
         }
@@ -822,20 +825,33 @@ class RainData {
             out = { :text => label, :level => best[1] };
         }
         // Glatteis sofort melden, auch wenn (noch) keine Warnung vorliegt
-        if (!ice && freezingSoon()) {
+        if (official.indexOf(4) < 0 && freezingSoon()) {
             count++;
             if (out == null) { out = { :text => "Glatteis möglich", :level => 2 }; }
         }
-        // ausserhalb Oesterreichs: Hinweise aus den Wetterdaten
+        // Hinweise aus den Modelldaten, auch in Oesterreich: die amtlichen
+        // Warnungen gelten nicht im Hochgebirge
         var x = extra;
-        if (!_official && x != null) {
-            if (x[:thunder] != null && x[:thunder] >= 0) {
-                count++;
-                if (out == null) { out = { :text => "Gewitter möglich", :level => 2 }; }
+        if (x != null) {
+            var hints = [];   // [art, text, stufe]
+            if (x[:thunder] != null && x[:thunder] >= 0) { hints.add([5, "Gewitter möglich", 2]); }
+            if (x[:fx] != null && x[:fx] >= 17) {   // Boeen ab ca. 60 km/h
+                hints.add([1, "Sturm möglich", x[:fx] >= 25 ? 2 : 1]);
             }
-            if (x[:fx] != null && x[:fx] >= 17) {   // ab ca. 60 km/h
+            var heavy = peak(center);
+            if (heavy >= 2.5) {
+                var i = onset(center) as Number;
+                var snow = kindAt(times[i]) == 1;
+                hints.add([snow ? 3 : 2, snow ? "Starker Schneefall" : "Starkregen möglich", 2]);
+            }
+            var chill = windChill(x[:t], x[:ff]);
+            if (chill != null && chill <= -15) {
+                hints.add([7, "Kälte " + chill.format("%.0f") + "° gefühlt", chill <= -25 ? 2 : 1]);
+            }
+            for (var i = 0; i < hints.size(); i++) {
+                if (official.indexOf(hints[i][0]) >= 0) { continue; }   // schon amtlich
                 count++;
-                if (out == null) { out = { :text => "Sturm möglich", :level => x[:fx] >= 25 ? 2 : 1 }; }
+                if (out == null) { out = { :text => hints[i][1], :level => hints[i][2] }; }
             }
         }
         if (out != null && count > 1) { out[:text] = out[:text] + " +" + (count - 1); }
