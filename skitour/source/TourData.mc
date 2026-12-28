@@ -228,9 +228,12 @@ class TourData {
     function usable() as Boolean { return report != null && !expired() && !elsewhere(); }
 
     // 0 flach/unbekannt, 1 steil ohne Treffer, 2 Treffer 30-35, 3 Treffer ab 35
-    function danger(c as Array?) as Number {
+    function danger(c as Array?) as Number { return rate(c, usable()); }
+
+    // wie danger(), aber usable() nur einmal je Durchlauf berechnet
+    function rate(c as Array?, ok as Boolean) as Number {
         if (c == null || c[0] < 2) { return 0; }
-        if (!usable()) { return 2; }
+        if (!ok) { return 2; }
         if (!hit(c[1], c[2])) { return 1; }
         return c[0] >= 3 ? 3 : 2;
     }

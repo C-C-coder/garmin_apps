@@ -3,6 +3,7 @@ import Toybox.Lang;
 import Toybox.Math;
 import Toybox.Position;
 import Toybox.System;
+import Toybox.Timer;
 import Toybox.WatchUi;
 
 // Ein Bildschirm: Garmin-Karte, eingefaerbte Haenge, Stufe, Neigung hier und oben
@@ -13,6 +14,14 @@ class TourMap extends WatchUi.MapView {
     private var _span as Float = 0.0;        // 0 = Ausschnitt noch nicht gesetzt
     private var _rects as Array = [];        // fertig berechnete Farbflaechen
     private var _key as String = "";
+    private var _timer as Toybox.Timer.Timer = new Toybox.Timer.Timer();
+    private var _busy as Boolean = false;    // Berechnung laeuft
+    private var _work as Array = [];
+    private var _jLat as Double = 0.0d;
+    private var _jLon as Double = 0.0d;
+    private var _jSpan as Float = 500.0;
+    private var _row as Number = 0;
+    private var _w as Number = 0;
 
     function initialize(app as TourApp) {
         MapView.initialize();
@@ -35,6 +44,7 @@ class TourMap extends WatchUi.MapView {
             _lat = _app.data.lat;
             _lon = _app.data.lon;
         }
+        if (_span != _app.span) { _rects = []; }
         _span = _app.span;
         var half = _app.span / 2;
         var dLat = half / 111320.0;
@@ -49,9 +59,16 @@ class TourMap extends WatchUi.MapView {
         var d = _app.data;
         var key = _lat.format("%.5f") + _lon.format("%.5f") + _span + " " + d.ground.version + d.usable()
             + (d.report == null ? "" : d.report["n"] + d.report["ps"]);
-        if (!key.equals(_key)) {
+        if (!_busy && !key.equals(_key)) {
             _key = key;
-            _rects = build(dc.getWidth());
+            _busy = true;
+            _work = [];
+            _row = 0;
+            _w = dc.getWidth();
+            _jLat = _lat;
+            _jLon = _lon;
+            _jSpan = _app.span;
+            _timer.start(method(:step), 50, false);
         }
         var fills = [null, Graphics.createColor(70, 150, 120, 200), Graphics.createColor(110, 255, 140, 0), Graphics.createColor(130, 255, 0, 0)];
         for (var i = 0; i < _rects.size(); i++) {
@@ -61,38 +78,44 @@ class TourMap extends WatchUi.MapView {
         }
     }
 
-    private function build(w as Number) as Array {
-        var rects = [];
-        var ppm = w / _app.span;
-        var east = 111320.0 * Math.cos(_lat * Math.PI / 180);
+    // Eine Zeile je Aufruf: alles auf einmal bricht die Uhr ab (IQ!)
+    function step() as Void {
+        var ppm = _w / _jSpan;
+        var east = 111320.0 * Math.cos(_jLat * Math.PI / 180);
         var dLat = 0.02d / 64;
         var cw = dLat * east * ppm;
         var ch = dLat * 111320.0 * ppm;
-        var half = _app.span / 2;
-        var row0 = Math.floor((_lat - half / 111320.0) / dLat).toNumber();
-        var col0 = Math.floor((_lon - half / east) / dLat).toNumber();
-        var rows = (_app.span / (dLat * 111320.0)).toNumber() + 2;
-        var cols = (_app.span / (dLat * east)).toNumber() + 2;
-        for (var r = 0; r < rows; r++) {
-            var lat = (row0 + r + 0.5) * dLat;
-            var y = w / 2 - ((row0 + r + 1) * dLat - _lat) * 111320.0 * ppm;
-            var start = 0;
-            var last = 0;
-            // gleiche Zellen einer Zeile als ein Rechteck zeichnen
-            for (var c = 0; c <= cols; c++) {
-                var d = 0;
-                if (c < cols) { d = _app.data.danger(_app.data.ground.at(lat, (col0 + c + 0.5) * dLat)); }
-                if (d != last) {
-                    if (last > 0) {
-                        var x = w / 2 + ((col0 + start) * dLat - _lon) * east * ppm;
-                        rects.add([last, x, y, (c - start) * cw + 1, ch + 1]);
-                    }
-                    start = c;
-                    last = d;
+        var half = _jSpan / 2;
+        var row0 = Math.floor((_jLat - half / 111320.0) / dLat).toNumber();
+        var col0 = Math.floor((_jLon - half / east) / dLat).toNumber();
+        var rows = (_jSpan / (dLat * 111320.0)).toNumber() + 2;
+        var cols = (_jSpan / (dLat * east)).toNumber() + 2;
+        var ok = _app.data.usable();
+        var lat = (row0 + _row + 0.5) * dLat;
+        var y = _w / 2 - ((row0 + _row + 1) * dLat - _jLat) * 111320.0 * ppm;
+        var start = 0;
+        var last = 0;
+        // gleiche Zellen einer Zeile als ein Rechteck zeichnen
+        for (var c = 0; c <= cols; c++) {
+            var v = 0;
+            if (c < cols) { v = _app.data.rate(_app.data.ground.at(lat, (col0 + c + 0.5) * dLat), ok); }
+            if (v != last) {
+                if (last > 0) {
+                    var x = _w / 2 + ((col0 + start) * dLat - _jLon) * east * ppm;
+                    _work.add([last, x, y, (c - start) * cw + 1, ch + 1]);
                 }
+                start = c;
+                last = v;
             }
         }
-        return rects;
+        _row++;
+        if (_row < rows) {
+            _timer.start(method(:step), 50, false);
+            return;
+        }
+        _busy = false;
+        if (_jSpan == _app.span) { _rects = _work; }
+        WatchUi.requestUpdate();
     }
 
     private function box(dc as Graphics.Dc, y, str as String, color) as Void {

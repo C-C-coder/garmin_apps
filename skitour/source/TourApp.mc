@@ -90,6 +90,7 @@ class TourApp extends Application.AppBase {
             return;
         }
         var east = 111320.0 * Math.cos(lat * Math.PI / 180);
+        var ok = data.usable();
         // 8 Richtungen, bis 390 m: zaehlt nur, was in meine Richtung abfaellt
         for (var dir = 0; dir < 8; dir++) {
             var sn = Math.cos(dir * Math.PI / 4);
@@ -101,7 +102,7 @@ class TourApp extends Application.AppBase {
                 if (diff != 0 && diff != 1 && diff != 7) { continue; }
                 if (here != null && c[2] < here[2] - 30) { continue; }
                 if (above == null || c[0] > above[0]) { above = c; }
-                var d = data.danger(c);
+                var d = data.rate(c, ok);
                 if (d > aboveDanger) { aboveDanger = d; }
             }
         }
