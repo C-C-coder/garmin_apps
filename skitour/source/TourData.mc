@@ -44,7 +44,7 @@ class TourData {
         _tried = 0;
         _busy = 0;
         if (test) {
-            position(47.0750d, 12.6950d);
+            position(47.0805d, 12.6932d);
         } else {
             restore();
             state = "suche GPS";
