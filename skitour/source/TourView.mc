@@ -3,27 +3,21 @@ import Toybox.Lang;
 import Toybox.Math;
 import Toybox.WatchUi;
 
-// Seiten: Übersicht, je Lawinenproblem eine Windrose, Bericht, Checkliste, Notruf
+// Infoseiten: alle Gefahren auf einen Blick, Bericht, Checkliste, Notruf
 class TourView extends WatchUi.View {
-    var page as Number = 0;
+    var page as Number;
     private var _app as TourApp;
 
-    function initialize(app as TourApp) {
+    function initialize(app as TourApp, first as Number) {
         View.initialize();
         _app = app;
+        page = first;
     }
 
-    private function problems() as Array {
-        var r = _app.data.report;
-        return r == null ? [] : r["pr"] as Array;
-    }
-
-    function pages() as Number { return problems().size() + 4; }
-
-    function onReportPage() as Boolean { return page == problems().size() + 1; }
+    function onReportPage() as Boolean { return page == 1; }
 
     function turn(step as Number) as Void {
-        page = (page + step + pages()) % pages();
+        page = (page + step + 4) % 4;
         WatchUi.requestUpdate();
     }
 
@@ -40,16 +34,6 @@ class TourView extends WatchUi.View {
         return Graphics.COLOR_DK_GRAY;
     }
 
-    // Warnzeile, wenn der gezeigte Bericht nicht (sicher) gilt
-    private function warning() as String? {
-        var d = _app.data;
-        if (d.demo) { return "DEMO"; }
-        if (d.expired()) { return "ABGELAUFEN"; }
-        if (d.elsewhere()) { return "ANDERER ORT"; }
-        if (d.offline) { return "OFFLINE"; }
-        return null;
-    }
-
     function onUpdate(dc as Graphics.Dc) as Void {
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_BLACK);
         dc.clear();
@@ -57,95 +41,68 @@ class TourView extends WatchUi.View {
         var h = dc.getHeight();
         var c = w / 2;
         var r = _app.data.report;
-        var n = problems().size();
-        if (page >= pages()) { page = 0; }
-        if (page == n + 3) {
+        if (page == 3) {
             emergency(dc, c, h);
-        } else if (page == n + 2) {
+        } else if (page == 2) {
             checklist(dc, c, h);
         } else if (r == null) {
             text(dc, c, h * 0.44, Graphics.FONT_SMALL, _app.data.state, Graphics.COLOR_ORANGE);
             text(dc, c, h * 0.58, Graphics.FONT_XTINY, "keine Entwarnung", Graphics.COLOR_WHITE);
         } else if (page == 0) {
-            overview(dc, r, c, w, h);
-        } else if (page <= n) {
-            rose(dc, problems()[page - 1] as Array, c, w, h);
+            dangers(dc, r, c, w, h);
         } else {
             reportCard(dc, r, c, h);
         }
-        var count = pages();
-        for (var i = 0; i < count; i++) {
+        for (var i = 0; i < 4; i++) {
             dc.setColor(i == page ? Graphics.COLOR_WHITE : Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
-            dc.fillCircle(c + (i - (count - 1) / 2.0) * w * 0.035, h * 0.94, w * 0.009);
-        }
-        var warn = warning();
-        if (warn != null && r != null && page <= n + 1) { text(dc, c, h * 0.08, Graphics.FONT_XTINY, warn, Graphics.COLOR_RED); }
-        if (_app.session != null) {
-            dc.setColor(Graphics.COLOR_RED, Graphics.COLOR_TRANSPARENT);
-            dc.fillCircle(w * 0.075, h / 2, w * 0.016);
+            dc.fillCircle(c + (i - 1.5) * w * 0.035, h * 0.94, w * 0.009);
         }
     }
 
-    private function overview(dc, r as Dictionary, c, w, h) as Void {
+    // Stufe und alle Probleme mit kleiner Windrose auf einer Seite
+    private function dangers(dc, r as Dictionary, c, w, h) as Void {
         var lv = r["lv"] as Array;
+        var head = "";
         var max = 0;
         for (var i = 0; i < lv.size(); i++) {
             if (lv[i][0] > max) { max = lv[i][0]; }
         }
-        dc.setPenWidth((w * 0.03).toNumber());
-        dc.setColor(levelColor(max), Graphics.COLOR_TRANSPARENT);
-        dc.drawCircle(c, h / 2, w / 2 - (w * 0.016).toNumber());
-        dc.setPenWidth(1);
-        text(dc, c, h * 0.18, Graphics.FONT_XTINY, r["n"] as String, Graphics.COLOR_LT_GRAY);
-        text(dc, c, h * 0.38, Graphics.FONT_NUMBER_MEDIUM, max == 0 ? "-" : max.toString(), levelColor(max));
-        var y = h * 0.55;
+        head = "Stufe " + (max == 0 ? "-" : max.toString());
+        text(dc, c, h * 0.11, Graphics.FONT_SMALL, head, levelColor(max));
         if (lv.size() > 1) {
-            for (var i = 0; i < lv.size() && i < 3; i++) {
-                text(dc, c, y, Graphics.FONT_XTINY, lv[i][0] + "  " + TourData.band(lv[i][1], lv[i][2]), Graphics.COLOR_WHITE);
-                y += h * 0.08;
-            }
-        } else {
-            text(dc, c, y, Graphics.FONT_XTINY, "Lawinengefahr", Graphics.COLOR_WHITE);
+            head = lv[0][0] + " " + TourData.band(lv[0][1], lv[0][2]) + ", " + lv[1][0] + " " + TourData.band(lv[1][1], lv[1][2]);
+            text(dc, c, h * 0.21, Graphics.FONT_XTINY, head, Graphics.COLOR_LT_GRAY);
         }
-        if (_app.altitude != null) {
-            text(dc, c, h * 0.76, Graphics.FONT_XTINY, "du: " + _app.altitude.toNumber() + " m", Graphics.COLOR_LT_GRAY);
+        var pr = r["pr"] as Array;
+        var n = pr.size() > 3 ? 3 : pr.size();
+        if (n == 0) { text(dc, c, h * 0.5, Graphics.FONT_XTINY, "kein Problem genannt", Graphics.COLOR_WHITE); }
+        for (var i = 0; i < n; i++) {
+            var p = pr[i] as Array;
+            var y = h * (0.55 + (i - (n - 1) / 2.0) * 0.21);
+            rose(dc, p[1] as String, w * 0.25, y, w);
+            dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(w * 0.39, y - h * 0.04, Graphics.FONT_XTINY, TourData.name(p[0]), Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
+            dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+            dc.drawText(w * 0.39, y + h * 0.035, Graphics.FONT_XTINY, TourData.band(p[2], p[3]), Graphics.TEXT_JUSTIFY_LEFT | Graphics.TEXT_JUSTIFY_VCENTER);
         }
-        text(dc, c, h * 0.85, Graphics.FONT_XTINY, "Stand " + r["ps"], Graphics.COLOR_LT_GRAY);
+        text(dc, c, h * 0.875, Graphics.FONT_XTINY, "Stand " + r["ps"], _app.data.expired() ? Graphics.COLOR_RED : Graphics.COLOR_LT_GRAY);
     }
 
-    // Ringsegment je Hangrichtung: rot = laut Bericht betroffen. Bewusst kein Pfeil.
-    private function rose(dc, p as Array, c, w, h) as Void {
-        var aspects = p[1] as String;
-        var cy = h * 0.56;
+    // rot = Hangrichtung laut Bericht betroffen, oben ist Norden
+    private function rose(dc, aspects as String, cx, cy, w) as Void {
         for (var s = 0; s < 8; s++) {
-            var pts = [];
-            for (var k = 0; k <= 3; k++) {
-                var a = (s * 45 - 21 + k * 14) * Math.PI / 180;
-                pts.add([c + 0.26 * w * Math.sin(a), cy - 0.26 * w * Math.cos(a)]);
+            var pts = [[cx, cy]];
+            for (var k = 0; k <= 2; k++) {
+                var a = (s * 45 - 20 + k * 20) * Math.PI / 180;
+                pts.add([cx + 0.085 * w * Math.sin(a), cy - 0.085 * w * Math.cos(a)]);
             }
-            for (var k = 3; k >= 0; k--) {
-                var a = (s * 45 - 21 + k * 14) * Math.PI / 180;
-                pts.add([c + 0.17 * w * Math.sin(a), cy - 0.17 * w * Math.cos(a)]);
-            }
-            var hit = aspects.substring(s, s + 1).equals("1");
-            dc.setColor(hit ? Graphics.COLOR_RED : Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
+            dc.setColor(aspects.substring(s, s + 1).equals("1") ? Graphics.COLOR_RED : Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
             dc.fillPolygon(pts);
         }
-        text(dc, c, h * 0.15, Graphics.FONT_SMALL, TourData.name(p[0]), Graphics.COLOR_WHITE);
-        text(dc, c, cy - 0.31 * w, Graphics.FONT_XTINY, "N", Graphics.COLOR_LT_GRAY);
-        text(dc, c + 0.31 * w, cy, Graphics.FONT_XTINY, "O", Graphics.COLOR_LT_GRAY);
-        text(dc, c, cy + 0.31 * w, Graphics.FONT_XTINY, "S", Graphics.COLOR_LT_GRAY);
-        text(dc, c - 0.31 * w, cy, Graphics.FONT_XTINY, "W", Graphics.COLOR_LT_GRAY);
-        var lo = p[2] as Number;
-        var hi = p[3] as Number;
-        var label = TourData.band(lo, hi);
-        var cut = label.find(" ");
-        if (cut != null) {
-            text(dc, c, cy - h * 0.045, Graphics.FONT_XTINY, label.substring(0, cut), Graphics.COLOR_WHITE);
-            text(dc, c, cy + h * 0.045, Graphics.FONT_XTINY, label.substring(cut + 1, label.length()), Graphics.COLOR_WHITE);
-        } else {
-            text(dc, c, cy, Graphics.FONT_XTINY, label, Graphics.COLOR_WHITE);
-        }
+        dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
+        dc.fillCircle(cx, cy, 0.035 * w);
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(cx, cy, Graphics.FONT_XTINY, "N", Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
     }
 
     private function reportCard(dc, r as Dictionary, c, h) as Void {
@@ -259,7 +216,6 @@ class TourReaderDelegate extends WatchUi.BehaviorDelegate {
     }
 }
 
-// HOCH/RUNTER: Seite, START: Aufzeichnung bzw. Bericht lesen, HOCH halten: Menü
 class TourDelegate extends WatchUi.BehaviorDelegate {
     private var _app as TourApp;
     private var _view as TourView;
@@ -277,36 +233,11 @@ class TourDelegate extends WatchUi.BehaviorDelegate {
         if (r != null && _view.onReportPage()) {
             var reader = new TourReader(r);
             WatchUi.pushView(reader, new TourReaderDelegate(reader), WatchUi.SLIDE_LEFT);
-        } else {
-            _app.toggleRecording();
         }
         return true;
     }
-    function onMenu() as Boolean {
-        var menu = new WatchUi.Menu2({ :title => "TourCheck" });
-        menu.addItem(new WatchUi.MenuItem("Neu laden", null, :load, {}));
-        menu.addItem(new WatchUi.ToggleMenuItem("Demo", null, :demo, _app.data.demo, {}));
-        WatchUi.pushView(menu, new TourMenuDelegate(_app), WatchUi.SLIDE_UP);
+    function onBack() as Boolean {
+        WatchUi.popView(WatchUi.SLIDE_DOWN);
         return true;
-    }
-    // während der Aufzeichnung nicht versehentlich beenden
-    function onBack() as Boolean { return _app.session != null; }
-}
-
-class TourMenuDelegate extends WatchUi.Menu2InputDelegate {
-    private var _app as TourApp;
-    function initialize(app as TourApp) {
-        Menu2InputDelegate.initialize();
-        _app = app;
-    }
-    function onSelect(item as WatchUi.MenuItem) as Void {
-        var id = item.getId();
-        WatchUi.popView(WatchUi.SLIDE_IMMEDIATE);
-        if (id == :demo) {
-            _app.data.toggleDemo();
-        } else {
-            _app.data.refresh();
-        }
-        WatchUi.requestUpdate();
     }
 }

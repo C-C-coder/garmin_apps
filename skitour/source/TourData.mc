@@ -10,7 +10,8 @@ const BASE = "https://raw.githubusercontent.com/C-C-coder/garmin_apps/lawinen-da
 // Holt den Lawinenbericht zur GPS-Position und merkt ihn sich fuer offline
 class TourData {
     var report as Dictionary?;
-    var demo as Boolean = false;
+    var test as Boolean = false;
+    var ground as Ground = new Ground();
     var state as String = "suche GPS";
     var offline as Boolean = false;
     var lat as Double?;
@@ -35,22 +36,18 @@ class TourData {
         offline = report != null;
     }
 
-    function toggleDemo() as Void {
-        demo = !demo;
-        if (demo) {
-            var now = Time.now().value();
-            report = {
-                "n" => "DEMO", "ps" => "27.12., 17:00", "from" => now - 3600, "to" => now + 36000, "ts" => "heute",
-                "lv" => [[2, 0, 1800], [3, 1800, 0]],
-                "pr" => [["T", "11100001", 1800, 0], ["A", "11000001", 2200, 0]],
-                "tx" => "ERFUNDENER BEISPIELTEXT\nFrischer Triebschnee oberhalb von 1800 m, vor allem in Rinnen, Mulden und hinter Geländekanten.\n\nSCHNEEDECKE\nNur zur Ansicht des Designs."
-            };
-            offline = false;
+    // Testort im Hochgebirge, um die Karte daheim anzusehen (echte Daten)
+    function toggleTest() as Void {
+        test = !test;
+        report = null;
+        lat = null;
+        _tried = 0;
+        _busy = 0;
+        if (test) {
+            position(47.0750d, 12.6950d);
         } else {
-            report = null;
             restore();
-            _tried = 0;
-            update();
+            state = "suche GPS";
         }
     }
 
@@ -62,7 +59,7 @@ class TourData {
 
     // Bericht stammt von mehr als 5 km entfernt und liess sich nicht erneuern
     function elsewhere() as Boolean {
-        return !demo && lat != null && _repLat != null && distance(_repLat, _repLon) > 5000;
+        return lat != null && _repLat != null && distance(_repLat, _repLon) > 5000;
     }
 
     function expired() as Boolean {
@@ -83,11 +80,14 @@ class TourData {
 
     // neu laden bei 1 km Ortswechsel oder nach 30 min, nach Fehlern fruehestens nach 1 min
     private function update() as Void {
-        if (demo || lat == null) { return; }
+        if (lat == null) { return; }
         var now = Time.now().value();
         if (_busy != 0 && now - _busy < 60) { return; }
         var fresh = report != null && !offline && _repLat != null && distance(_repLat, _repLon) < 1000 && now - _tried < 1800;
-        if (fresh || (_tried != 0 && now - _tried < 60)) { return; }
+        if (fresh || (_tried != 0 && now - _tried < 60)) {
+            ground.load(lat, lon);
+            return;
+        }
         _busy = now;
         _tried = now;
         _reqLat = lat;
@@ -117,14 +117,15 @@ class TourData {
         report = null;
         offline = false;
         state = text;
-        Application.Storage.deleteValue("rep");
-        Application.Storage.deleteValue("at");
+        if (!test) {
+            Application.Storage.deleteValue("rep");
+            Application.Storage.deleteValue("at");
+        }
         _repLat = null;
         WatchUi.requestUpdate();
     }
 
     function onTile(code as Number, data as Dictionary or String or Null) as Void {
-        if (demo) { _busy = 0; return; }
         if (code == 404) { none("keine Warnregion"); return; }
         if (code != 200 || !(data instanceof Dictionary)) { fail("Fehler " + code); return; }
         var cells = data["c"] as String;
@@ -135,7 +136,6 @@ class TourData {
     }
 
     function onReport(code as Number, data as Dictionary or String or Null) as Void {
-        if (demo) { _busy = 0; return; }
         if (code == 404) { none("kein Bericht"); return; }
         if (code != 200 || !(data instanceof Dictionary)) { fail("Fehler " + code); return; }
         _busy = 0;
@@ -143,9 +143,39 @@ class TourData {
         report = data;
         _repLat = _reqLat;
         _repLon = _reqLon;
-        Application.Storage.setValue("rep", data as Dictionary);
-        Application.Storage.setValue("at", [_reqLat, _reqLon]);
+        if (!test) {
+            try {
+                Application.Storage.setValue("rep", data as Dictionary);
+                Application.Storage.setValue("at", [_reqLat, _reqLon]);
+            } catch (e) {}
+        }
+        ground.load(_reqLat, _reqLon);
         WatchUi.requestUpdate();
+    }
+
+    // Passt eine Zelle (Neigungsklasse, Ausrichtung, Hoehe) zu einem Problem des Berichts?
+    function hit(aspect as Number, height as Number) as Boolean {
+        if (report == null) { return false; }
+        var pr = report["pr"] as Array;
+        for (var i = 0; i < pr.size(); i++) {
+            var p = pr[i] as Array;
+            var lo = p[2] == -1 ? 1800 : p[2] as Number;
+            var hi = p[3] == -1 ? 1800 : p[3] as Number;
+            if ((p[1] as String).substring(aspect, aspect + 1).equals("1")
+                && (lo == 0 || height >= lo - 100) && (hi == 0 || height <= hi + 100)) { return true; }
+        }
+        return false;
+    }
+
+    // ohne gueltigen Bericht gilt jeder steile Hang als offen
+    function usable() as Boolean { return report != null && !expired() && !elsewhere(); }
+
+    // 0 flach/unbekannt, 1 steil ohne Treffer, 2 Treffer 30-35, 3 Treffer ab 35
+    function danger(c as Array?) as Number {
+        if (c == null || c[0] < 2) { return 0; }
+        if (!usable()) { return 2; }
+        if (!hit(c[1], c[2])) { return 1; }
+        return c[0] >= 3 ? 3 : 2;
     }
 
     static function name(t as String) as String {
