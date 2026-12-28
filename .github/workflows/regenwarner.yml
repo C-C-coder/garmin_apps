@@ -31,6 +31,11 @@ jobs:
           mkdir -p out
           docker run --rm --entrypoint bash -v "$PWD:/app" -v "$RUNNER_TEMP:/keys" -w /app/regenwarner "$IMAGE" \
             -c 'monkeyc -e -r -w -f monkey.jungle -o /app/out/regenwarner.iq -y /keys/developer_key.der'
+          # zweites Paket mit der bisherigen App-ID zum Testen als Beta-App
+          cp -r regenwarner "$RUNNER_TEMP/beta"
+          sed -i 's/iq:application id="[0-9a-f]*"/iq:application id="ff8064d076aa474598d1f948587e140d"/' "$RUNNER_TEMP/beta/manifest.xml"
+          docker run --rm --entrypoint bash -v "$PWD:/app" -v "$RUNNER_TEMP:/keys" -w /keys/beta "$IMAGE" \
+            -c 'monkeyc -e -r -w -f monkey.jungle -o /app/out/regenwarner-beta.iq -y /keys/developer_key.der'
       - uses: actions/upload-artifact@v4
         with:
           name: regenwarner-uhr
