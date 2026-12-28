@@ -21,7 +21,10 @@ class RainView extends WatchUi.View {
         _data = data;
     }
 
-    function onShow() as Void { _data.start(); }
+    function onShow() as Void {
+        setCompass(page == 1);
+        _data.start();
+    }
     function onHide() as Void {
         setCompass(false);
         _data.stop();
@@ -44,7 +47,13 @@ class RainView extends WatchUi.View {
     function turn(by as Number) as Void {
         page = (page + by + PAGES) % PAGES;
         _step = 0;
+        _data.setWide(false);
         setCompass(page == 1);
+        WatchUi.requestUpdate();
+    }
+
+    function toggleWide() as Void {
+        _data.setWide(!_data.wide);
         WatchUi.requestUpdate();
     }
 
@@ -138,51 +147,59 @@ class RainView extends WatchUi.View {
         return 0xFF0000;
     }
 
-    // Seite 2: Radar, dreht mit dem Kompass (oben = Blickrichtung), Radius 20 km
+    // Seite 2: Radar, dreht mit dem Kompass, Radius 20 oder 50 km
     private function drawRadar(dc as Graphics.Dc) as Void {
         var cx = dc.getWidth() / 2;
         var cy = dc.getHeight() / 2;
-        var unit = (cx * 0.90) / (RINGS + 0.5);   // Pixel je Ring (5 km)
+        var wide = _data.wide;
+        var ppk = (cx * 0.92) / (wide ? 55.0 : 22.5);   // Pixel je km
         var slot = _data.firstSlot() + _step;
-        if (_data.grid.size() < RINGS || slot >= _data.times.size()) {
+        if (_data.cells.size() == 0 || slot >= _data.times.size()) {
             var msg = _data.status.equals("") ? "Keine Radardaten" : _data.status;
             text(dc, cy, Graphics.FONT_XTINY, msg, Graphics.COLOR_WHITE);
             return;
         }
-        dc.setPenWidth(unit.toNumber() + 1);
-        for (var r = 0; r < RINGS; r++) {
-            for (var d = 0; d < DIRS; d++) {
-                var vals = _data.grid[r][d] as Array;
-                if (slot >= vals.size() || vals[slot] < WET) { continue; }
-                var mid = 90.0 - d * 360.0 / DIRS + _heading + 720.0;
+        var rings = wide ? R_KM.size() : 7;
+        for (var r = 0; r < rings; r++) {
+            var out = (!wide && r == 6) ? 22.5 : R_OUT[r];
+            var radius = (R_IN[r] + out) / 2 * ppk;
+            var half = 180.0 / R_DIRS[r] + 0.5;
+            dc.setPenWidth(((out - R_IN[r]) * ppk).toNumber() + 1);
+            for (var d = 0; d < R_DIRS[r]; d++) {
+                var vals = _data.cells[r][d] as Array?;
+                if (vals == null || slot >= vals.size() || vals[slot] < WET) { continue; }
+                var mid = 90.0 - d * 360.0 / R_DIRS[r] + _heading + 720.0;
                 dc.setColor(rainColor(vals[slot]), Graphics.COLOR_TRANSPARENT);
-                dc.drawArc(cx, cy, (r + 1) * unit, Graphics.ARC_CLOCKWISE,
-                    (mid + 12).toNumber() % 360, (mid - 12).toNumber() % 360);
+                dc.drawArc(cx, cy, radius, Graphics.ARC_CLOCKWISE,
+                    (mid + half).toNumber() % 360, (mid - half).toNumber() % 360);
             }
         }
         if (slot < _data.center.size() && _data.center[slot] >= WET) {
             dc.setColor(rainColor(_data.center[slot]), Graphics.COLOR_TRANSPARENT);
-            dc.fillCircle(cx, cy, unit * 0.5);
+            dc.fillCircle(cx, cy, 1.25 * ppk + 1);
         }
+        var outer = (wide ? 50 : 20) * ppk;
         dc.setPenWidth(1);
         dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
-        dc.drawCircle(cx, cy, 2 * unit);   // 10 km
-        dc.drawCircle(cx, cy, 4 * unit);   // 20 km
+        dc.drawCircle(cx, cy, (wide ? 20 : 10) * ppk);
+        dc.drawCircle(cx, cy, outer);
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
         dc.fillCircle(cx, cy, 5);
         // Norden-Marke wandert mit, Dreieck oben = Blickrichtung
         var north = -_heading * Math.PI / 180;
-        dc.drawText(cx + 4 * unit * Math.sin(north), cy - 4 * unit * Math.cos(north), Graphics.FONT_XTINY, "N",
+        dc.drawText(cx + outer * Math.sin(north), cy - outer * Math.cos(north), Graphics.FONT_XTINY, "N",
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
         dc.fillPolygon([[cx, cy - 18], [cx - 8, cy - 6], [cx + 8, cy - 6]]);
 
         var min = (_data.times[slot] - 900 - Time.now().value()) / 60;
         var label = _step == 0 ? "jetzt" : "+" + min + "'";
         if (_data.demo) { label = "TEST " + label; }
+        label += wide ? ", 50 km" : ", 20 km";
+        if (_data.loading()) { label += " ..."; }
+        text(dc, cy + cy * 0.45, Graphics.FONT_XTINY, label, Graphics.COLOR_WHITE);
         if (!_data.demo && !_data.source.equals("GeoSphere")) {
-            text(dc, cy + 3 * unit, Graphics.FONT_XTINY, _data.source, Graphics.COLOR_YELLOW);
+            text(dc, cy + cy * 0.66, Graphics.FONT_XTINY, _data.source, Graphics.COLOR_YELLOW);
         }
-        text(dc, cy + 2 * unit, Graphics.FONT_XTINY, label, Graphics.COLOR_WHITE);
     }
 
     // Seite 3: weitere Daten am Standort

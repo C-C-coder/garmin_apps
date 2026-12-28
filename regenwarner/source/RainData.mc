@@ -16,6 +16,14 @@ const RING_KM = 5.0;
 const WET = 0.02;          // mm je 15 min, wie RAIN_THRESHOLD in der Wetter-App
 const WARN_MIN = 60;
 
+// Radarringe: Radius in km, Richtungen, Band von/bis in km. Ab Index 7 nur im 50-km-Modus.
+const R_KM = [2.5, 5.0, 7.5, 10.0, 12.5, 15.0, 20.0, 30.0, 40.0, 50.0];
+const R_DIRS = [16, 16, 16, 32, 32, 32, 16, 32, 32, 32];
+const R_IN = [1.25, 3.75, 6.25, 8.75, 11.25, 13.75, 17.5, 25.0, 35.0, 45.0];
+const R_OUT = [3.75, 6.25, 8.75, 11.25, 13.75, 17.5, 25.0, 35.0, 45.0, 55.0];
+const BASE_RING = [1, 3, 5, 6];   // wo die 5/10/15/20-km-Ringe aus grid liegen
+const CHUNK = 24;                 // Punkte je Abfrage
+
 class RainData {
     var times as Array = [];        // Ende je Intervall (Unix-Sekunden)
     var center as Array = [];       // mm je Intervall am Standort
@@ -27,6 +35,13 @@ class RainData {
     var demo as Boolean = false;
     var forceModel as Boolean = false;   // nur zum Testen des Fallbacks
 
+    var cells as Array = [];       // cells[ring][richtung] = Werte oder null
+    var wide as Boolean = false;   // 50-km-Radius
+
+    private var _cellTime as Number = 0;
+    private var _queue as Array = [];   // noch zu ladende [ring, richtung]
+    private var _chunk as Array = [];   // gerade angefragt
+    private var _detailSince as Number = 0;
     private var _timer as Timer.Timer = new Timer.Timer();
     private var _lat as Double = 0.0d;
     private var _lon as Double = 0.0d;
@@ -119,6 +134,9 @@ class RainData {
         status = "Suche GPS...";
         _busySince = 0;
         _again = false;
+        cells = [];
+        _queue = [];
+        _detailSince = 0;
     }
 
     function toggleModel() as Void {
@@ -420,8 +438,151 @@ class RainData {
         updated = clock.hour.format("%02d") + ":" + clock.min.format("%02d");
         status = "";
         warnIfNeeded();
+        fillRadar();
         done();
         if (!demo) { requestExtra(); }
+    }
+
+    // Grundraster ins Radar uebernehmen, Zwischenpunkte nachladen
+    private function fillRadar() as Void {
+        if (grid.size() < RINGS || times.size() == 0) { return; }
+        // alte Werte nur behalten, solange die Zeitachse gleich ist
+        if (cells.size() == 0 || times[0] != _cellTime) {
+            cells = [];
+            for (var i = 0; i < R_KM.size(); i++) {
+                var ring = new [R_DIRS[i]];
+                cells.add(ring);
+            }
+            _cellTime = times[0];
+        }
+        for (var i = 0; i < RINGS; i++) {
+            var target = BASE_RING[i];
+            for (var k = 0; k < DIRS; k++) {
+                cells[target][k * R_DIRS[target] / DIRS] = grid[i][k];
+            }
+        }
+        _queue = [];
+        for (var i = 0; i < 7; i++) {
+            var base = BASE_RING.indexOf(i) >= 0;
+            var every = R_DIRS[i] / DIRS;
+            for (var k = 0; k < R_DIRS[i]; k++) {
+                if (!(base && k % every == 0)) { _queue.add([i, k]); }
+            }
+        }
+        if (wide) { queueWide(); }
+        nextDetail();
+    }
+
+    private function queueWide() as Void {
+        for (var i = 7; i < R_KM.size(); i++) {
+            for (var k = 0; k < R_DIRS[i]; k++) { _queue.add([i, k]); }
+        }
+    }
+
+    // weite Punkte erst abfragen, wenn der 50-km-Radius gewaehlt ist
+    function setWide(on as Boolean) as Void {
+        if (on == wide) { return; }
+        wide = on;
+        if (cells.size() == 0) { return; }
+        if (on) {
+            queueWide();
+            nextDetail();
+        } else {
+            var keep = [];
+            for (var i = 0; i < _queue.size(); i++) {
+                if (_queue[i][0] < 7) { keep.add(_queue[i]); }
+            }
+            _queue = keep;
+        }
+    }
+
+    function loading() as Boolean {
+        return _queue.size() > 0 || _detailSince != 0;
+    }
+
+    private function cellLat(p as Array) as Float {
+        var b = p[1] * 2 * Math.PI / R_DIRS[p[0]];
+        return (_lat + R_KM[p[0]] / 111.32 * Math.cos(b)).toFloat();
+    }
+
+    private function cellLon(p as Array) as Float {
+        var b = p[1] * 2 * Math.PI / R_DIRS[p[0]];
+        return (_lon + R_KM[p[0]] / (111.32 * Math.cos(_lat * Math.PI / 180)) * Math.sin(b)).toFloat();
+    }
+
+    private function nextDetail() as Void {
+        var now = Time.now().value();
+        if (demo) {
+            for (var i = 0; i < _queue.size(); i++) {
+                var p = _queue[i];
+                var east = R_KM[p[0]] * Math.sin(p[1] * 2 * Math.PI / R_DIRS[p[0]]);
+                cells[p[0]][p[1]] = demoValues(east);
+            }
+            _queue = [];
+            return;
+        }
+        if (_queue.size() == 0 || (_detailSince != 0 && now - _detailSince < 60)) { return; }
+        var n = _queue.size() < CHUNK ? _queue.size() : CHUNK;
+        _chunk = _queue.slice(0, n);
+        _queue = _queue.slice(n, null);
+        _detailSince = now;
+        var lats = "";
+        var lons = "";
+        var points = "";
+        for (var i = 0; i < n; i++) {
+            var lat = cellLat(_chunk[i]).format("%.4f");
+            var lon = cellLon(_chunk[i]).format("%.4f");
+            var sep = i == 0 ? "" : ",";
+            lats += sep + lat;
+            lons += sep + lon;
+            points += "&lat_lon=" + lat + "," + lon;
+        }
+        if (_om) {
+            // mindestens zwei Orte, sonst ist die Antwort keine Liste
+            if (n == 1) {
+                lats += "," + lats;
+                lons += "," + lons;
+            }
+            Communications.makeWebRequest(
+                "https://api.open-meteo.com/v1/forecast?latitude=" + lats + "&longitude=" + lons
+                    + "&minutely_15=precipitation&forecast_minutely_15=13&timeformat=unixtime",
+                null, options(), method(:onDetail));
+        } else {
+            Communications.makeWebRequest(
+                "https://dataset.api.hub.geosphere.at/v1/timeseries/forecast/nowcast-v1-15min-1km"
+                    + "?parameters=rr&output_format=geojson" + points,
+                null, options(), method(:onDetail));
+        }
+    }
+
+    function onDetail(code as Number, data as Dictionary or String or Null) as Void {
+        _detailSince = 0;
+        if (demo || cells.size() == 0) { return; }
+        var any = data as Object?;
+        if (code == 200) {
+            if (any instanceof Array) {
+                for (var i = 0; i < _chunk.size() && i < any.size(); i++) {
+                    var raw = any[i]["minutely_15"]["precipitation"] as Array;
+                    setCell(_chunk[i], raw);
+                }
+            } else if (any instanceof Dictionary && any["features"] != null) {
+                var features = any["features"] as Array;
+                for (var i = 0; i < _chunk.size() && i < features.size(); i++) {
+                    setCell(_chunk[i], features[i]["properties"]["parameters"]["rr"]["data"] as Array);
+                }
+            }
+        }
+        // ein fehlgeschlagener Block (z.B. Rand des Gebiets) haelt den Rest nicht auf
+        nextDetail();
+        WatchUi.requestUpdate();
+    }
+
+    private function setCell(p as Array, raw as Array) as Void {
+        var vals = [];
+        for (var i = 0; i < raw.size(); i++) {
+            vals.add(raw[i] == null ? 0.0 : raw[i].toFloat());
+        }
+        cells[p[0]][p[1]] = vals;
     }
 
     private function done() as Void {
