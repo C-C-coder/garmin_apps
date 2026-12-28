@@ -17,6 +17,10 @@ class Ground {
     private var _wait as Number = 0;
     var have as Number = 0;
     var want as Number = 16;
+    var version as Number = 0;               // zaehlt geladene Kacheln
+    private var _la as Number = 0;           // zuletzt benutzte Kachel
+    private var _lo as Number = 0;
+    private var _last as Array? = null;
 
     function load(lat as Double, lon as Double) as Void {
         var now = Toybox.Time.now().value();
@@ -92,6 +96,7 @@ class Ground {
         } else {
             _wait = Toybox.Time.now().value() + 30;
         }
+        version++;
         WatchUi.requestUpdate();
     }
 
@@ -110,12 +115,19 @@ class Ground {
         var x = lon * 50;
         var a = Math.floor(y).toNumber();
         var o = Math.floor(x).toNumber();
-        var key = a + "/" + o;
-        var t = _cache[key] as Array?;
-        if (t == null) {
-            var d = Application.Storage.getValue(key) as Dictionary?;
-            if (d == null) { return null; }
-            t = put(key, d);
+        // Schluessel nur bauen, wenn die Kachel wechselt (spart viel Zeit)
+        var t = _last;
+        if (t == null || a != _la || o != _lo) {
+            var key = a + "/" + o;
+            t = _cache[key] as Array?;
+            if (t == null) {
+                var d = Application.Storage.getValue(key) as Dictionary?;
+                if (d == null) { return null; }
+                t = put(key, d);
+            }
+            _la = a;
+            _lo = o;
+            _last = t;
         }
         var r = ((y - a) * 64).toNumber();
         var c = ((x - o) * 64).toNumber();

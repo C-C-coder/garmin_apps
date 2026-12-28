@@ -19,6 +19,7 @@ class TourApp extends Application.AppBase {
     var aboveDanger as Number = 0;
     var alarm as Number = 0;          // 0 nichts, 1 Gefahr von oben, 2 im Gefahrenhang
     var map as TourMap?;
+    private var _seen as String = "";        // Stand der letzten Auswertung
     private var _lastBuzz as Number = 0;
     private var _timer as Toybox.Timer.Timer?;
 
@@ -52,9 +53,8 @@ class TourApp extends Application.AppBase {
         }
         if (data.lat != null) {
             data.position(data.lat, data.lon);
-            analyse();
+            refreshIfChanged();
         }
-        WatchUi.requestUpdate();
     }
 
     function onPosition(info as Position.Info) as Void {
@@ -62,6 +62,16 @@ class TourApp extends Application.AppBase {
         altitude = info.altitude;
         var d = info.position.toDegrees();
         data.fix(d[0], d[1]);
+        refreshIfChanged();
+    }
+
+    // nur rechnen und zeichnen, wenn sich etwas geaendert hat (ca. 10 m, neue Daten)
+    private function refreshIfChanged() as Void {
+        var s = (data.lat * 10000).toNumber() + " " + (data.lon * 7000).toNumber() + " " + data.ground.version
+            + " " + data.ground.have + data.stale + data.test + data.usable() + data.state + data.offline
+            + (data.report == null ? "" : data.report["n"] + data.report["ps"]);
+        if (s.equals(_seen)) { return; }
+        _seen = s;
         analyse();
         map.center();
         WatchUi.requestUpdate();
@@ -107,6 +117,7 @@ class TourApp extends Application.AppBase {
     }
 
     function toggleTest() as Void {
+        _seen = "";
         data.toggleTest();
         here = null;
         above = null;
