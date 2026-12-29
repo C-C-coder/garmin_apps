@@ -55,6 +55,15 @@ class TourMap extends WatchUi.MapView {
         setMapMarker(new WatchUi.MapMarker(loc(_lat, _lon)));
     }
 
+    // Ausschnitt bei jedem Anzeigen neu setzen, nicht nur beim Erzeugen der Ansicht
+    function onShow() as Void {
+        MapView.onShow();
+        _span = 0.0;
+        _key = "";
+        center();
+        WatchUi.requestUpdate();
+    }
+
     private function overlay(dc as Graphics.Dc) as Void {
         var d = _app.data;
         var key = _lat.format("%.5f") + _lon.format("%.5f") + _span + " " + d.ground.version + d.usable()
