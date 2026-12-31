@@ -32,6 +32,9 @@ public class WatchService extends Service {
     private static final String CHECK = "at.ccc.regenwarner.CHECK", STOP = "at.ccc.regenwarner.STOP";
     private static final String STATUS = "laufend", ALERT = "alert";
 
+    // false nach Update oder wenn Android die App beendet hat
+    private static boolean running;
+
     private Loader loader;
     private Weather last;
     private PowerManager.WakeLock lock;
@@ -42,7 +45,7 @@ public class WatchService extends Service {
     /** Ende der laufenden Ueberwachung in ms, 0 = aus */
     static long until(Context c) {
         long until = c.getSharedPreferences("watch", MODE_PRIVATE).getLong("until", 0);
-        return until > System.currentTimeMillis() ? until : 0;
+        return running && until > System.currentTimeMillis() ? until : 0;
     }
 
     static void start(Context c, int hours) {
@@ -97,6 +100,7 @@ public class WatchService extends Service {
         edit.putLong("until", until).apply();
         rainReported = false;
         reported.clear();
+        running = true;
         startForeground(1, status("Erste Prüfung läuft..."), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION);
         check();
         return START_NOT_STICKY;
@@ -207,6 +211,7 @@ public class WatchService extends Service {
 
     @Override
     public void onDestroy() {
+        running = false;
         getSystemService(AlarmManager.class).cancel(action(CHECK));
         unregisterReceiver(receiver);
         if (lock.isHeld()) lock.release();
