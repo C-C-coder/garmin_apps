@@ -36,10 +36,16 @@ class Loader {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Listener listener;
 
-    Loader(Listener listener) { this.listener = listener; }
-
     private static class HttpError extends IOException {
         HttpError(int code) { super("Fehler " + code); }
+    }
+
+    private boolean light;   // Hintergrund: nur die Punkte fuer Front und Umgebung
+    private static long lastRequest;
+
+    Loader(Listener listener, boolean light) {
+        this.listener = listener;
+        this.light = light;
     }
 
     /** previous: letzte Daten, deren Warnungen bei Stoerungen erhalten bleiben */
@@ -80,7 +86,15 @@ class Loader {
         }
     }
 
+    // hoechstens 5 Anfragen je Sekunde (Grenze von GeoSphere)
+    private static synchronized void pace() {
+        long wait = lastRequest + 220 - System.currentTimeMillis();
+        if (wait > 0) android.os.SystemClock.sleep(wait);
+        lastRequest = System.currentTimeMillis();
+    }
+
     private static String get(String address) throws IOException {
+        pace();
         HttpURLConnection c = (HttpURLConnection) new URL(address).openConnection();
         c.setConnectTimeout(12000);
         c.setReadTimeout(20000);
@@ -102,11 +116,14 @@ class Loader {
     private static String f(double v) { return String.format(Locale.US, "%.4f", v); }
 
     /** Alle Radarpunkte: {ring, richtung, lat, lon} */
-    private static List<double[]> points(double lat, double lon, boolean wide) {
+    private List<double[]> points(double lat, double lon, boolean wide) {
         List<double[]> list = new ArrayList<>();
         int rings = wide ? Weather.R_KM.length : Weather.NEAR_RINGS;
         for (int r = 0; r < rings; r++) {
-            for (int d = 0; d < Weather.R_DIRS[r]; d++) {
+            boolean base = r == 1 || r == 3 || r == 5 || r == 6;
+            if (light && !base) continue;
+            int every = light ? Weather.R_DIRS[r] / Weather.DIRS : 1;
+            for (int d = 0; d < Weather.R_DIRS[r]; d += every) {
                 double[] p = Weather.point(lat, lon, Weather.R_KM[r], d, Weather.R_DIRS[r]);
                 list.add(new double[]{r, d, p[0], p[1]});
             }

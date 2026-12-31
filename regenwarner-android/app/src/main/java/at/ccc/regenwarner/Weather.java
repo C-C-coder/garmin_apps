@@ -216,6 +216,14 @@ public class Weather {
         return new SimpleDateFormat(pattern, Locale.GERMANY).format(new Date(epoch * 1000));
     }
 
+    /** Minuten bis Niederschlag laut Standort oder Front, -1 = keiner */
+    int expectedIn() {
+        int m = minutesUntilRain();
+        if (m >= 0) return m;
+        Front f = front();
+        return f == null ? -1 : f.min;
+    }
+
     /** Alle zutreffenden Warnungen: zuerst amtliche, dann Hinweise aus Modelldaten. */
     List<Warning> allWarnings() {
         long now = now();

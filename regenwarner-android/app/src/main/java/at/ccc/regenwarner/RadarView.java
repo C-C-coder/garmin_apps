@@ -7,13 +7,12 @@ import android.graphics.Path;
 import android.graphics.RectF;
 import android.view.View;
 
-/** Radar rund um den Standort, wahlweise mit Karte und nach Kompass gedreht. */
+/** Radar rund um den Standort, mit Karte, Norden oben. */
 class RadarView extends View {
     Weather data;
     Double lat, lon;
     int step;              // Intervalle in der Zukunft
-    boolean wide, map = true;
-    float heading;         // Grad, 0 = Norden oben
+    boolean wide;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final MapTiles tiles;
     private final float dp;
@@ -42,8 +41,7 @@ class RadarView extends View {
         circle.addCircle(cx, cy, radius, Path.Direction.CW);
         canvas.clipPath(circle);
         canvas.drawColor(0xFF101418);
-        canvas.rotate(-heading, cx, cy);
-        if (map && lat != null) {
+        if (lat != null) {
             paint.setAlpha(255);
             tiles.draw(canvas, lat, lon, ppk, cx, cy, radius * 1.45f, paint);
         }
@@ -52,42 +50,26 @@ class RadarView extends View {
 
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(1.5f * dp);
-        paint.setColor(map ? 0xFF555555 : 0xFF777777);
+        paint.setColor(0xFF555555);
         canvas.drawCircle(cx, cy, (wide ? 20 : 10) * ppk, paint);
         canvas.drawCircle(cx, cy, (wide ? 50 : 20) * ppk, paint);
         paint.setStyle(Paint.Style.FILL);
 
-        // eigener Standort, Pfeil = Blickrichtung
-        paint.setColor(0xFFE0245E);
-        Path arrow = new Path();
-        arrow.moveTo(cx, cy - 12 * dp);
-        arrow.lineTo(cx - 7 * dp, cy + 6 * dp);
-        arrow.lineTo(cx + 7 * dp, cy + 6 * dp);
-        arrow.close();
-        canvas.drawPath(arrow, paint);
-
-        // Norden-Marke wandert mit
-        double north = -Math.toRadians(heading);
-        float nx = (float) (cx + (radius - 14 * dp) * Math.sin(north));
-        float ny = (float) (cy - (radius - 14 * dp) * Math.cos(north));
-        paint.setColor(0xCC000000);
-        canvas.drawCircle(nx, ny, 11 * dp, paint);
+        // eigener Standort
         paint.setColor(0xFFFFFFFF);
-        paint.setTextAlign(Paint.Align.CENTER);
-        paint.setTextSize(14 * dp);
-        canvas.drawText("N", nx, ny + 5 * dp, paint);
+        canvas.drawCircle(cx, cy, 7 * dp, paint);
+        paint.setColor(0xFFE0245E);
+        canvas.drawCircle(cx, cy, 5 * dp, paint);
 
-        if (map) {
-            paint.setTextSize(10 * dp);
-            paint.setTextAlign(Paint.Align.RIGHT);
-            paint.setColor(0xFFCCCCCC);
-            canvas.drawText("© OpenStreetMap-Mitwirkende", getWidth() - 4 * dp, getHeight() - 3 * dp, paint);
-        }
+        paint.setTextSize(10 * dp);
+        paint.setTextAlign(Paint.Align.RIGHT);
+        paint.setColor(0xFFCCCCCC);
+        canvas.drawText("© OpenStreetMap-Mitwirkende", getWidth() - 4 * dp, getHeight() - 3 * dp, paint);
     }
 
     private void drawRain(Canvas canvas, float cx, float cy, float ppk) {
         int slot = data.firstSlot() + step;
-        int alpha = map ? 140 : 255;
+        int alpha = 140;
         int rings = wide ? Weather.R_KM.length : Weather.NEAR_RINGS;
         paint.setStyle(Paint.Style.STROKE);
         for (int r = 0; r < rings; r++) {
