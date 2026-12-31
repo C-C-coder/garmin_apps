@@ -20,6 +20,9 @@ class FieldService extends System.ServiceDelegate {
     private var _points as Array = [];
     private var _onsets as Array = [];    // [ring][richtung] = Sekunden (Beginn) oder null
     private var _out as Dictionary = {};
+    private var _peaks as Array = [];     // [ring][richtung] = staerkstes Intervall
+    private var _times as Array = [];     // Zeitachse und Temperatur am Standort
+    private var _temps as Array = [];
 
     function initialize() { ServiceDelegate.initialize(); }
 
@@ -71,7 +74,7 @@ class FieldService extends System.ServiceDelegate {
         } else {
             url = "https://dataset.api.hub.geosphere.at/v1/timeseries/forecast/nowcast-v1-15min-1km"
                 + "?output_format=geojson&parameters=rr";
-            if (_step == 0) { url += "&parameters=pt"; }
+            if (_step == 0) { url += "&parameters=pt&parameters=t2m"; }
             for (var i = 0; i < _points.size(); i++) {
                 url += "&lat_lon=" + _points[i][0].format("%.4f") + "," + _points[i][1].format("%.4f");
             }
@@ -91,6 +94,7 @@ class FieldService extends System.ServiceDelegate {
                 _om = true;
                 _step = 0;
                 _onsets = [];
+                _peaks = [];
                 _out = {};
                 request();
             } else {
@@ -119,15 +123,19 @@ class FieldService extends System.ServiceDelegate {
             if (rr.size() == 0 || rr[0] == null) { return false; }
             var pt = p["pt"]["data"] as Array;
             var i = onset(rr, times);
-            var kind = 0;
+            // -1 = noch offen, dann entscheidet am Ende die Temperatur
+            var kind = -1;
             if (i >= 0 && i < pt.size() && pt[i] != null) {
                 var t = pt[i].toNumber();
-                kind = t == 5 ? 1 : (t == 7 ? 2 : (t == 3 ? 3 : 0));
+                kind = t == 1 ? 0 : (t == 5 ? 1 : (t == 7 ? 2 : (t == 3 ? 3 : -1)));
             }
+            _times = times;
+            _temps = p["t2m"]["data"] as Array;
             own(rr, times, kind, "GeoSphere");
             return true;
         }
         var ring = [];
+        var strength = [];
         var k = Math.cos(_lat * Math.PI / 180);
         for (var d = 0; d < 8; d++) {
             // ueber die Koordinaten zuordnen, nicht ueber die Reihenfolge
@@ -145,8 +153,10 @@ class FieldService extends System.ServiceDelegate {
             }
             var raw = features[best]["properties"]["parameters"]["rr"]["data"] as Array;
             ring.add(start(raw, times));
+            strength.add(peak(raw, times));
         }
         _onsets.add(ring);
+        _peaks.add(strength);
         return true;
     }
 
@@ -163,11 +173,14 @@ class FieldService extends System.ServiceDelegate {
         }
         if (!(data instanceof Array) || data.size() < 8) { return false; }
         var ring = [];
+        var strength = [];
         for (var d = 0; d < 8; d++) {
             var block = data[d]["minutely_15"];
             ring.add(start(block["precipitation"] as Array, block["time"] as Array));
+            strength.add(peak(block["precipitation"] as Array, block["time"] as Array));
         }
         _onsets.add(ring);
+        _peaks.add(strength);
         return true;
     }
 
@@ -186,14 +199,21 @@ class FieldService extends System.ServiceDelegate {
         return i < 0 ? null : (times[i] as Number) - 900;
     }
 
-    private function own(rr as Array, times as Array, kind as Number, source as String) as Void {
-        var i = onset(rr, times);
+    // staerkstes Intervall in der ersten Stunde ab Beginn
+    private function peak(vals as Array, times as Array) as Float {
+        var i = onset(vals, times);
         var max = 0.0;
         if (i >= 0) {
-            for (var k = i; k < i + 4 && k < rr.size(); k++) {
-                if (rr[k] != null && rr[k] > max) { max = rr[k].toFloat(); }
+            for (var k = i; k < i + 4 && k < vals.size(); k++) {
+                if (vals[k] != null && vals[k] > max) { max = vals[k].toFloat(); }
             }
         }
+        return max;
+    }
+
+    private function own(rr as Array, times as Array, kind as Number, source as String) as Void {
+        var i = onset(rr, times);
+        var max = peak(rr, times);
         _out = { "start" => i < 0 ? -1 : (times[i] as Number) - 900, "max" => max,
             "kind" => kind, "src" => source };
     }
@@ -238,7 +258,23 @@ class FieldService extends System.ServiceDelegate {
                 bestDir = d;
             }
         }
-        _out["front"] = bestEta == null ? -1 : now + (bestEta > 0 ? bestEta.toNumber() : 0);
+        var front = bestEta == null ? -1 : now + (bestEta > 0 ? bestEta.toNumber() : 0);
+        _out["front"] = front;
+        // am Standort noch nichts vorhergesagt: Staerke aus der Richtung der Front
+        if ((_out["start"] as Number) < 0 && bestDir >= 0) {
+            var max = 0.0;
+            for (var r = 0; r < 3; r++) {
+                if (_peaks[r][bestDir] > max) { max = _peaks[r][bestDir]; }
+            }
+            _out["max"] = max;
+        }
+        if ((_out["kind"] as Number) < 0) {
+            var at = (_out["start"] as Number) >= 0 ? _out["start"] as Number : front;
+            var i = 0;
+            while (i < _times.size() - 1 && _times[i] - 900 < at) { i++; }
+            var temp = i < _temps.size() ? _temps[i] : null;
+            _out["kind"] = temp != null && temp <= 1.0 ? 1 : 0;
+        }
         _out["dir"] = bestDir;
         _out["nearKm"] = nearKm;
         _out["nearDir"] = nearDir;

@@ -56,15 +56,21 @@ class FieldView extends WatchUi.DataField {
         return m > 0 ? m.toNumber() : 0;
     }
 
-    private function name(d as Dictionary) as String {
+    // [ausgeschrieben, kurz fuer schmale Felder], Stufen wie in der App
+    private function names(d as Dictionary) as Array<String> {
         var kind = d["kind"] as Number;
-        if (kind == 1) { return "Schnee"; }
-        if (kind == 2) { return "Schneeregen"; }
-        if (kind == 3) { return "Eisregen"; }
         var max = d["max"] as Float;
-        if (max >= 2.5) { return "Starkregen"; }
-        if (max > 0 && max < 0.2) { return "Niesel"; }
-        return "Regen";
+        if (kind == 3) { return ["Gefrierender Regen", "Eisregen"]; }
+        if (kind == 2) { return ["Schneeregen", "Schneeregen"]; }
+        if (kind == 1) {
+            if (max < 1.0) { return ["Leichter Schneefall", "L. Schnee"]; }
+            if (max < 2.5) { return ["Schneefall", "Schnee"]; }
+            return ["Starker Schneefall", "St. Schnee"];
+        }
+        if (max < 0.2) { return ["Niesel", "Niesel"]; }
+        if (max < 1.0) { return ["Leichter Regen", "L. Regen"]; }
+        if (max < 2.5) { return ["Regen", "Regen"]; }
+        return ["Starkregen", "Starkregen"];
     }
 
     private function warnIfNeeded() as Void {
@@ -74,7 +80,7 @@ class FieldView extends WatchUi.DataField {
         var soon = m >= 0 && m <= 60;
         // Hinweisfenster: muss in den Aktivitaets-Einstellungen erlaubt sein
         if (soon && !_warned && (WatchUi.DataField has :showAlert)) {
-            showAlert(new FieldAlert(name(d) + (m == 0 ? " jetzt" : " in " + m + " min")));
+            showAlert(new FieldAlert(names(d)[0], m == 0 ? "jetzt" : "in " + m + " min"));
         }
         _warned = soon;
     }
@@ -86,18 +92,21 @@ class FieldView extends WatchUi.DataField {
         dc.clear();
 
         var top = "Regen";
+        var short = "Regen";
         var main = "--";
         var bottom = "warte auf Daten";
         var d = data();
         if (d != null) {
             var m = minutes(d);
             if (m >= 0) {
-                top = name(d);
+                top = names(d)[0];
+                short = names(d)[1];
                 main = m == 0 ? "jetzt" : m + " min";
                 var dir = d["dir"] as Number;
                 bottom = dir >= 0 ? "aus " + DIR8[dir] : "am Standort";
             } else {
                 top = "3 h";
+                short = "3 h";
                 main = "Trocken";
                 var near = d["nearDir"] as Number;
                 bottom = near >= 0 ? "Regen " + d["nearKm"] + " km " + DIR8[near] : "15 km trocken";
@@ -107,6 +116,7 @@ class FieldView extends WatchUi.DataField {
         var w = dc.getWidth();
         var h = dc.getHeight();
         dc.setColor(fore, Graphics.COLOR_TRANSPARENT);
+        if (dc.getTextWidthInPixels(top, Graphics.FONT_XTINY) > w * 0.85) { top = short; }
         if (h < 90) {
             // kleines Feld: Art und Zeit
             line(dc, h * 0.25, Graphics.FONT_XTINY, top);
@@ -125,17 +135,21 @@ class FieldView extends WatchUi.DataField {
 }
 
 class FieldAlert extends WatchUi.DataFieldAlert {
-    private var _text as String;
+    private var _what as String;
+    private var _when as String;
 
-    function initialize(text as String) {
+    function initialize(what as String, when as String) {
         DataFieldAlert.initialize();
-        _text = text;
+        _what = what;
+        _when = when;
     }
 
     function onUpdate(dc as Graphics.Dc) as Void {
         dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_BLACK);
         dc.clear();
-        dc.drawText(dc.getWidth() / 2, dc.getHeight() / 2, Graphics.FONT_MEDIUM, _text,
+        dc.drawText(dc.getWidth() / 2, dc.getHeight() * 0.4, Graphics.FONT_SMALL, _what,
+            Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+        dc.drawText(dc.getWidth() / 2, dc.getHeight() * 0.6, Graphics.FONT_MEDIUM, _when,
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
     }
 }
