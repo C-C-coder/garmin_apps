@@ -73,7 +73,7 @@ class Loader {
             publish(w, "", true);
         } catch (IOException e) {
             publish(null, e instanceof HttpError ? e.getMessage() : "Keine Internetverbindung", true);
-        } catch (JSONException | ParseException e) {
+        } catch (JSONException e) {
             publish(null, "Unerwartete Antwort vom Wetterdienst", true);
         } catch (RuntimeException e) {
             publish(null, "Fehler beim Laden", true);
