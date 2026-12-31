@@ -118,7 +118,10 @@ class RainView extends WatchUi.View {
             var when = now ? "jetzt" : (m == 0 ? "in Kürze" : "in ~" + m + " min");
             fit(dc, h * 0.14, _data.rainName(front), Graphics.COLOR_WHITE);
             fit(dc, h * 0.25, when, Graphics.COLOR_WHITE);
-            if (front != null) {
+            var dry = _data.dryText();
+            if (dry != null) {
+                fit(dc, h * 0.35, dry, Graphics.COLOR_GREEN);
+            } else if (front != null) {
                 text(dc, h * 0.35, Graphics.FONT_XTINY, "Front aus " + COMPASS[front[:dir]], Graphics.COLOR_YELLOW);
             }
         } else {

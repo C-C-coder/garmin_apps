@@ -216,6 +216,32 @@ class FieldService extends System.ServiceDelegate {
         var max = peak(rr, times);
         _out = { "start" => i < 0 ? -1 : (times[i] as Number) - 900, "max" => max,
             "kind" => kind, "src" => source };
+        dry(rr, times);
+    }
+
+    // Wenn es gerade regnet: naechste Pause ab 30 min. "dry" = Beginn
+    // (-1 = keine, 0 = es regnet nicht), "dryEnd" = Ende (-1 = offen)
+    private function dry(rr as Array, times as Array) as Void {
+        _out["dry"] = 0;
+        _out["dryEnd"] = -1;
+        var now = Time.now().value();
+        var n = rr.size() < times.size() ? rr.size() : times.size();
+        var first = 0;
+        while (first < n && times[first] <= now) { first++; }
+        if (first >= n || rr[first] == null || rr[first] < 0.02) { return; }
+        _out["dry"] = -1;
+        for (var i = first + 1; i < n; i++) {
+            if (wet(rr[i]) || (i + 1 < n && wet(rr[i + 1]))) { continue; }
+            var k = i;
+            while (k < n && !wet(rr[k])) { k++; }
+            _out["dry"] = (times[i] as Number) - 900;
+            if (k < n) { _out["dryEnd"] = (times[k] as Number) - 900; }
+            return;
+        }
+    }
+
+    private function wet(v) as Boolean {
+        return v != null && v >= 0.02;
     }
 
     // Front: je Richtung den Regenbeginn ueber die Entfernung als Gerade anpassen

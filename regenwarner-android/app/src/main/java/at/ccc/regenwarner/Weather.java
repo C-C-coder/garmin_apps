@@ -79,6 +79,28 @@ public class Weather {
         return i < 0 ? -1 : minutesTo(times[i] - 900);
     }
 
+    /** Wenn es gerade regnet: {Beginn, Ende} der naechsten Pause ab 30 min, Ende -1 = offen,
+     *  Beginn -1 = keine Pause. null, wenn es nicht regnet. */
+    long[] dryWindow() {
+        int first = firstSlot(), n = Math.min(center.length, times.length);
+        if (first >= n || center[first] < WET) return null;
+        for (int i = first + 1; i < n; i++) {
+            if (center[i] >= WET || (i + 1 < n && center[i + 1] >= WET)) continue;
+            int k = i;
+            while (k < n && center[k] < WET) k++;
+            return new long[]{times[i] - 900, k < n ? times[k] - 900 : -1};
+        }
+        return new long[]{-1, -1};
+    }
+
+    String dryText() {
+        long[] w = dryWindow();
+        if (w == null) return null;
+        if (w[0] < 0) return "3 h keine Pause";
+        return w[1] < 0 ? "Trocken ab " + format("HH:mm", w[0])
+                : "Trocken " + format("HH:mm", w[0]) + "–" + format("HH:mm", w[1]);
+    }
+
     private float[] ring(int ring, int dir) {
         int r = BASE_RING[ring];
         return cells[r][dir * R_DIRS[r] / DIRS];

@@ -738,6 +738,34 @@ class RainData {
         return i;
     }
 
+    // Wenn es gerade regnet: [Beginn, Ende] der naechsten Pause ab 30 min
+    // in Unix-Sekunden, Ende -1 = bis zum Ende der Vorhersage, Beginn -1 = keine.
+    // null, wenn es nicht regnet.
+    function dryWindow() as Array? {
+        var first = firstSlot();
+        var n = center.size() < times.size() ? center.size() : times.size();
+        if (first >= n || center[first] < WET) { return null; }
+        for (var i = first + 1; i < n; i++) {
+            if (center[i] >= WET || (i + 1 < n && center[i + 1] >= WET)) { continue; }
+            var k = i;
+            while (k < n && center[k] < WET) { k++; }
+            return [times[i] - 900, k < n ? times[k] - 900 : -1];
+        }
+        return [-1, -1];
+    }
+
+    function dryText() as String? {
+        var w = dryWindow();
+        if (w == null) { return null; }
+        if (w[0] < 0) { return "3 h keine Pause"; }
+        return w[1] < 0 ? "Trocken ab " + clockText(w[0]) : "Trocken " + clockText(w[0]) + "-" + clockText(w[1]);
+    }
+
+    private function clockText(epoch) as String {
+        var g = Time.Gregorian.info(new Time.Moment(epoch), Time.FORMAT_SHORT);
+        return g.hour.format("%02d") + ":" + g.min.format("%02d");
+    }
+
     private function onset(vals as Array) as Number? {
         for (var i = firstSlot(); i < vals.size() && i < times.size(); i++) {
             if (vals[i] >= WET) { return i; }

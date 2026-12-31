@@ -50,7 +50,9 @@ class WatchPage extends View {
             String when = now == 0 ? "jetzt" : (minutes == 0 ? "in Kürze" : "in ~" + minutes + " min");
             text(canvas, 0.08f, 0.11f, data.rainName(front), 0xFFFFFFFF);
             text(canvas, 0.17f, 0.11f, when, 0xFFFFFFFF);
-            if (front != null) text(canvas, 0.25f, 0.065f, "Front aus " + Weather.COMPASS[front.dir], 0xFFFFFF00);
+            String dry = data.dryText();
+            if (dry != null) text(canvas, 0.25f, 0.065f, dry, 0xFF55FF55);
+            else if (front != null) text(canvas, 0.25f, 0.065f, "Front aus " + Weather.COMPASS[front.dir], 0xFFFFFF00);
         } else {
             text(canvas, 0.11f, 0.17f, "Trocken", 0xFFFFFFFF);
             int[] near = data.nearestRain();

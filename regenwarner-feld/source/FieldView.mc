@@ -104,6 +104,25 @@ class FieldView extends WatchUi.DataField {
                 main = m == 0 ? "jetzt" : m + " min";
                 var dir = d["dir"] as Number;
                 bottom = dir >= 0 ? "aus " + DIR8[dir] : "am Standort";
+                // es regnet: wichtiger ist, wann es aufhoert
+                var dry = d["dry"] as Number?;
+                if (dry != null && dry != 0) {
+                    var now = Time.now().value();
+                    var end = d["dryEnd"] as Number;
+                    if (dry < 0) {
+                        bottom = "3 h keine Pause";
+                    } else if (dry > now) {
+                        bottom = top + (end < 0 ? "" : ", " + ((end - dry) / 60) + " min Pause");
+                        top = "Trocken in";
+                        short = "Trocken in";
+                        main = ((dry - now + 59) / 60) + " min";
+                    } else if (end < 0 || end > now) {
+                        top = "Pause";
+                        short = "Pause";
+                        main = "Trocken";
+                        bottom = end < 0 ? "bleibt trocken" : "noch " + ((end - now) / 60) + " min";
+                    }
+                }
             } else {
                 top = "3 h";
                 short = "3 h";
