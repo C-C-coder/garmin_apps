@@ -1,0 +1,27 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "at.ccc.regenwarner"
+    compileSdk 35
+    defaultConfig {
+        applicationId "at.ccc.regenwarner"
+        minSdk 31
+        targetSdk 35
+        versionCode 1
+        versionName "1.0"
+    }
+    signingConfigs {
+        debug {
+            if (System.getenv("APP_KEYSTORE")) {
+                storeFile file(System.getenv("APP_KEYSTORE"))
+                storePassword "android"
+                keyAlias "androiddebugkey"
+                keyPassword "android"
+            }
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
