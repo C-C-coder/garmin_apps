@@ -37,19 +37,21 @@ class MapTiles {
         this.redraw = redraw;
     }
 
-    /** Zeichnet die Karte um (lat, lon) mittig auf (cx, cy) bis zum Radius in Pixeln. */
-    void draw(Canvas canvas, double lat, double lon, double pixelsPerKm, float cx, float cy, float radius, Paint paint) {
+    /** Zeichnet die Karte mit (lat, lon) auf (cx, cy) ueber die ganze Flaeche. */
+    void draw(Canvas canvas, double lat, double lon, double pixelsPerKm, float cx, float cy,
+              int width, int height, float density, Paint paint) {
         double metersPerPixel = 1000 / pixelsPerKm;
         double world = 156543.03 * Math.cos(Math.toRadians(lat));
-        int zoom = (int) Math.max(5, Math.min(14, Math.round(Math.log(world / metersPerPixel) / Math.log(2))));
+        // Kacheln vergroessert zeichnen, sonst ist die Schrift am Handy zu klein
+        int zoom = (int) Math.max(5, Math.min(16,
+                Math.round(Math.log(world / (metersPerPixel * density * 0.7)) / Math.log(2))));
         double size = 256 * (world / (1 << zoom)) / metersPerPixel;   // Kachelbreite am Schirm
         double n = 1 << zoom;
         double x = (lon + 180) / 360 * n;
         double rad = Math.toRadians(lat);
         double y = (1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2 * n;
-        int reach = (int) Math.ceil(radius / size);
-        for (int tx = (int) x - reach; tx <= (int) x + reach; tx++) {
-            for (int ty = (int) y - reach; ty <= (int) y + reach; ty++) {
+        for (int tx = (int) Math.floor(x - cx / size); tx <= (int) Math.floor(x + (width - cx) / size); tx++) {
+            for (int ty = (int) Math.floor(y - cy / size); ty <= (int) Math.floor(y + (height - cy) / size); ty++) {
                 Bitmap tile = tile(zoom, tx, ty);
                 if (tile == null) continue;
                 float left = (float) (cx + (tx - x) * size), top = (float) (cy + (ty - y) * size);

@@ -30,7 +30,7 @@ import java.util.Set;
 public class WatchService extends Service {
     private static final long INTERVAL = 600_000;
     private static final String CHECK = "at.ccc.regenwarner.CHECK", STOP = "at.ccc.regenwarner.STOP";
-    private static final String STATUS = "status", ALERT = "alert";
+    private static final String STATUS = "laufend", ALERT = "alert";
 
     private Loader loader;
     private Weather last;
@@ -66,8 +66,11 @@ public class WatchService extends Service {
     public void onCreate() {
         super.onCreate();
         NotificationManager manager = getSystemService(NotificationManager.class);
-        manager.createNotificationChannel(new NotificationChannel(STATUS, "Überwachung läuft",
-                NotificationManager.IMPORTANCE_LOW));
+        manager.deleteNotificationChannel("status");
+        NotificationChannel running = new NotificationChannel(STATUS, "Überwachung läuft",
+                NotificationManager.IMPORTANCE_LOW);
+        running.setShowBadge(false);
+        manager.createNotificationChannel(running);
         NotificationChannel alert = new NotificationChannel(ALERT, "Regen und Warnungen",
                 NotificationManager.IMPORTANCE_HIGH);
         alert.enableVibration(true);

@@ -12,9 +12,9 @@ import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
+import android.widget.FrameLayout;
 import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
 
@@ -35,7 +35,7 @@ public class MainActivity extends Activity {
     private int page;
 
     private final Button[] tabs = new Button[3];
-    private final ScrollView[] pages = new ScrollView[3];
+    private final View[] pages = new View[3];
     private TextView radarLabel;
     private WatchPage forecast, details;
     private RadarView radar;
@@ -84,6 +84,12 @@ public class MainActivity extends Activity {
         return r;
     }
 
+    private LinearLayout column() {
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        return c;
+    }
+
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -98,25 +104,20 @@ public class MainActivity extends Activity {
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
-        LinearLayout[] bodies = new LinearLayout[3];
-        for (int i = 0; i < 3; i++) {
-            pages[i] = new ScrollView(this);
-            bodies[i] = new LinearLayout(this);
-            bodies[i].setOrientation(LinearLayout.VERTICAL);
-            int pad = (int) (16 * dp);
-            bodies[i].setPadding(pad, pad, pad, pad);
-            pages[i].addView(bodies[i]);
-            content.addView(pages[i], new LinearLayout.LayoutParams(-1, -1));
-        }
-
         forecast = new WatchPage(this, false);
         forecast.setOnClickListener(v -> refresh(true));
-        bodies[0].addView(forecast, new LinearLayout.LayoutParams(-1, -2));
-        watchButton = button(row(bodies[0]), "", v -> chooseWatch());
+        LinearLayout first = column();
+        first.addView(forecast, new LinearLayout.LayoutParams(-1, 0, 1));
+        watchButton = button(row(first), "", v -> chooseWatch());
+        pages[0] = first;
 
+        // Seite 2: Karte fuellt alles, Bedienung liegt unten darueber
+        FrameLayout second = new FrameLayout(this);
         radar = new RadarView(this);
-        bodies[1].addView(radar, new LinearLayout.LayoutParams(-1, -2));
-        radarLabel = label(bodies[1], 18, 0xFFFFFFFF);
+        second.addView(radar, new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout controls = column();
+        controls.setBackgroundColor(0xB0000000);
+        radarLabel = label(controls, 17, 0xFFFFFFFF);
         radarLabel.setGravity(Gravity.CENTER);
         time = new SeekBar(this);
         time.setMax(11);
@@ -129,21 +130,36 @@ public class MainActivity extends Activity {
             @Override public void onStartTrackingTouch(SeekBar s) { }
             @Override public void onStopTrackingTouch(SeekBar s) { }
         });
-        bodies[1].addView(time);
-        radiusButton = button(row(bodies[1]), "20 km", v -> {
+        controls.addView(time, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout keys = row(controls);
+        button(keys, "−", v -> radar.zoomBy(0.67f));
+        button(keys, "+", v -> radar.zoomBy(1.5f));
+        button(keys, "Mitte", v -> radar.recenter());
+        radiusButton = button(keys, "20 km", v -> {
             wide = !wide;
             radar.wide = wide;
+            radar.recenter();
             // weite Punkte erst abfragen, wenn gewaehlt
             if (wide && !loadedWide) load();
             renderRadar();
         });
+        controls.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            radar.covered = b - t;
+            radar.invalidate();
+        });
+        second.addView(controls, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        pages[1] = second;
 
+        LinearLayout third = column();
         details = new WatchPage(this, true);
-        bodies[2].addView(details, new LinearLayout.LayoutParams(-1, -2));
-        TextView info = label(bodies[2], 13, 0xFF888888);
-        info.setText("Daten: GeoSphere Austria und Open-Meteo.com, aufbereitet, Lizenz CC BY 4.0. "
-                + "Karte © OpenStreetMap-Mitwirkende.\nKein amtlicher Warndienst, alle Angaben ohne Gewähr. "
+        third.addView(details, new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView info = label(third, 11, 0xFF777777);
+        info.setGravity(Gravity.CENTER);
+        info.setText("Daten: GeoSphere Austria und Open-Meteo.com, aufbereitet, CC BY 4.0. "
+                + "Karte © OpenStreetMap-Mitwirkende. Kein amtlicher Warndienst, ohne Gewähr. "
                 + "Dein Standort wird nur an diese Dienste gesendet.");
+        pages[2] = third;
+        for (View p : pages) content.addView(p, new LinearLayout.LayoutParams(-1, -1));
 
         LinearLayout nav = row(root);
         String[] names = {"Vorhersage", "Radar", "Wetter"};
