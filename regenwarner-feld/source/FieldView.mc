@@ -1,5 +1,6 @@
 import Toybox.Activity;
 import Toybox.Application;
+import Toybox.Background;
 import Toybox.Graphics;
 import Toybox.Lang;
 import Toybox.Time;
@@ -10,17 +11,33 @@ const DIR8 = ["N", "NO", "O", "SO", "S", "SW", "W", "NW"];
 class FieldView extends WatchUi.DataField {
     private var _tick as Number = 0;
     private var _warned as Boolean = false;
+    private var _asked as Boolean = false;
 
     function initialize() { DataField.initialize(); }
 
     // laeuft jede Sekunde waehrend der Aktivitaet
     function compute(info as Activity.Info) as Void {
-        if (_tick % 30 == 0 && info.currentLocation != null) {
+        if ((!_asked || _tick % 30 == 0) && info.currentLocation != null) {
             var deg = (info.currentLocation as Toybox.Position.Location).toDegrees();
             Application.Storage.setValue("pos", [deg[0], deg[1]]);
+            if (!_asked) {
+                _asked = true;
+                loadNow();
+            }
         }
         if (_tick % 10 == 0) { warnIfNeeded(); }
         _tick++;
+    }
+
+    // erster Abruf sofort; Garmin verlangt 5 Minuten Abstand zum vorigen
+    private function loadNow() as Void {
+        var at = Time.now();
+        var last = Background.getLastTemporalEventTime();
+        if (last != null) {
+            var next = last.add(new Time.Duration(300));
+            if (next.greaterThan(at)) { at = next as Time.Moment; }
+        }
+        Background.registerForTemporalEvent(at);
     }
 
     private function data() as Dictionary? {

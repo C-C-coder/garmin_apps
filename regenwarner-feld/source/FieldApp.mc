@@ -20,6 +20,8 @@ class FieldApp extends Application.AppBase {
     }
 
     function onBackgroundData(data as Application.PersistableType) as Void {
+        // nach dem sofortigen ersten Abruf wieder im 5-Minuten-Takt
+        Background.registerForTemporalEvent(new Time.Duration(300));
         if (data != null) {
             Application.Storage.setValue("rain", data as Dictionary<Application.PropertyKeyType, Application.PropertyValueType>);
         }
