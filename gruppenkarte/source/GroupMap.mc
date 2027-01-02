@@ -121,12 +121,12 @@ class GroupMap extends WatchUi.MapView {
             for (var i = 0; i < _g.others.size(); i++) {
                 var p = _g.others[i];
                 var xy = point(dc, p.lat, p.lon);
-                var color = p.age() > 120 ? Graphics.COLOR_DK_GRAY : COLORS[i % COLORS.size()];
+                var color = p.stale() ? Graphics.COLOR_DK_GRAY : COLORS[i % COLORS.size()];
                 dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
                 dc.fillCircle(xy[0], xy[1], 11);
                 dc.setColor(color, Graphics.COLOR_TRANSPARENT);
                 dc.fillCircle(xy[0], xy[1], 8);
-                label(dc, xy[0], xy[1] - 30, p.name, color);
+                label(dc, xy[0], xy[1] - 30, p.stale() ? p.name + " (alt)" : p.name, color);
             }
             dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
             dc.fillCircle(own[0], own[1], 11);
@@ -136,7 +136,7 @@ class GroupMap extends WatchUi.MapView {
         label(dc, w / 2, (h * 0.10).toNumber(), _g.state, Graphics.COLOR_DK_GRAY);
         if (target != null && _g.lat != null) {
             label(dc, w / 2, (h * 0.80).toNumber(), target.name + " " + Geo.text(Geo.distance(_g.lat, _g.lon, target.lat, target.lon)), Graphics.COLOR_BLACK);
-            label(dc, w / 2, (h * 0.89).toNumber(), Geo.age(target.age()), target.age() > 120 ? Graphics.COLOR_DK_RED : Graphics.COLOR_BLACK);
+            label(dc, w / 2, (h * 0.89).toNumber(), (target.stale() ? "Letzte Pos. " : "") + Geo.age(target.age()), target.stale() ? Graphics.COLOR_DK_RED : Graphics.COLOR_BLACK);
         } else if (_span > 0) {
             label(dc, w / 2, (h * 0.89).toNumber(), Geo.text(_span.toDouble()), Graphics.COLOR_BLACK);
         }

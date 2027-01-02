@@ -20,6 +20,10 @@ class Person {
         var a = Time.now().value() - time;
         return a < 0 ? 0 : a;
     }
+    // keine frische Meldung mehr: Empfang oder GPS weg, App beendet
+    function stale() as Boolean {
+        return age() > 90;
+    }
 }
 
 // Eigene Position senden und die der anderen holen
@@ -35,6 +39,7 @@ class Group {
     var state as String = "Suche GPS";
     var selected as String? = null;
     var test as Boolean = false;
+    private var _fix as Number = 0;  // Zeit der eigenen Position
 
     private var _id as String;
     private var _timer as Timer.Timer = new Timer.Timer();
@@ -49,6 +54,7 @@ class Group {
             Application.Storage.setValue("id", id);
         }
         _id = id;
+        restore();
     }
 
     function start() as Void {
@@ -67,6 +73,7 @@ class Group {
         var first = lat == null;
         lat = d[0];
         lon = d[1];
+        _fix = Time.now().value();
         // Kurs aus GPS ist nur in Bewegung brauchbar
         course = (info.speed != null && info.speed > 1.0) ? info.heading : null;
         if (first) { sync(); }
@@ -115,7 +122,7 @@ class Group {
             "n" => name,
             "la" => (lat * 1000000).toNumber(),
             "lo" => (lon * 1000000).toNumber(),
-            "t" => Time.now().value()
+            "t" => _fix
         };
         Communications.makeWebRequest(url + "/" + _id + ".json", body, {
             :method => Communications.HTTP_REQUEST_METHOD_PUT,
@@ -169,6 +176,7 @@ class Group {
             list = sorted.size() > MAX_OTHERS ? sorted.slice(0, MAX_OTHERS) : sorted;
         }
         others = list;
+        save();
         state = (list.size() + 1) + " in Gruppe";
         WatchUi.requestUpdate();
     }
@@ -210,6 +218,29 @@ class Group {
         // Firebase antwortet mit "null", das meldet die Uhr als -400
         state = (code == 200 || code == -400) ? "Geloescht, App beenden" : error(code);
         WatchUi.requestUpdate();
+    }
+
+    // letzte Positionen ueberstehen auch einen Neustart der App
+    private function save() as Void {
+        var all = [];
+        for (var i = 0; i < others.size(); i++) {
+            var p = others[i];
+            all.add([p.id, p.name, (p.lat * 1000000).toNumber(), (p.lon * 1000000).toNumber(), p.time]);
+        }
+        Application.Storage.setValue("others", all);
+        Application.Storage.setValue("code", setting("code"));
+    }
+
+    private function restore() as Void {
+        var all = Application.Storage.getValue("others") as Array?;
+        var code = Application.Storage.getValue("code");
+        if (all == null || code == null || !setting("code").equals(code)) { return; }
+        var now = Time.now().value();
+        for (var i = 0; i < all.size(); i++) {
+            var e = all[i] as Array;
+            if (now - e[4] > MAX_AGE) { continue; }
+            others.add(new Person(e[0], e[1], e[2].toDouble() / 1000000, e[3].toDouble() / 1000000, e[4]));
+        }
     }
 
     function person(id as String?) as Person? {

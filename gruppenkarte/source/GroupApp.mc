@@ -44,7 +44,7 @@ class MapDelegate extends WatchUi.BehaviorDelegate {
         var menu = new WatchUi.Menu2({ :title => "Personen" });
         for (var i = 0; i < _g.others.size(); i++) {
             var p = _g.others[i];
-            var sub = Geo.age(p.age());
+            var sub = (p.stale() ? "zuletzt " : "") + Geo.age(p.age());
             if (_g.lat != null) { sub = Geo.text(Geo.distance(_g.lat, _g.lon, p.lat, p.lon)) + ", " + sub; }
             menu.addItem(new WatchUi.MenuItem(p.name, sub, p.id, {}));
         }

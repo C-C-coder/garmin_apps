@@ -42,7 +42,8 @@ class ArrowView extends WatchUi.View {
             text(dc, 0.5, Graphics.FONT_SMALL, p == null ? "Person fehlt" : "Suche GPS", Graphics.COLOR_WHITE);
             return;
         }
-        text(dc, 0.13, Graphics.FONT_SMALL, p.name, Graphics.COLOR_WHITE);
+        text(dc, 0.11, Graphics.FONT_SMALL, p.name, Graphics.COLOR_WHITE);
+        if (p.stale()) { text(dc, 0.19, Graphics.FONT_XTINY, "Letzte bekannte Position", Graphics.COLOR_YELLOW); }
         var dist = Geo.distance(_g.lat, _g.lon, p.lat, p.lon);
         var head = heading();
         var cx = dc.getWidth() / 2;
@@ -62,7 +63,7 @@ class ArrowView extends WatchUi.View {
                 var y = shape[i][1] * r;
                 pts.add([cx + x * Math.cos(a) - y * Math.sin(a), cy + x * Math.sin(a) + y * Math.cos(a)]);
             }
-            dc.setColor(p.age() > 120 ? Graphics.COLOR_DK_GRAY : Graphics.COLOR_GREEN, Graphics.COLOR_TRANSPARENT);
+            dc.setColor(p.stale() ? Graphics.COLOR_DK_GRAY : Graphics.COLOR_GREEN, Graphics.COLOR_TRANSPARENT);
             dc.fillPolygon(pts);
         }
         if (dist < 25 && !_near && Attention has :vibrate) {
@@ -71,6 +72,6 @@ class ArrowView extends WatchUi.View {
         _near = dist < 25 || (_near && dist < 50);
         text(dc, 0.72, Graphics.FONT_NUMBER_MILD, dist < 1000 ? dist.toNumber().toString() : (dist / 1000).format("%.1f"), Graphics.COLOR_WHITE);
         text(dc, 0.82, Graphics.FONT_XTINY, dist < 1000 ? "Meter" : "Kilometer", Graphics.COLOR_LT_GRAY);
-        text(dc, 0.90, Graphics.FONT_XTINY, Geo.age(p.age()), p.age() > 120 ? Graphics.COLOR_RED : Graphics.COLOR_LT_GRAY);
+        text(dc, 0.90, Graphics.FONT_XTINY, Geo.age(p.age()), p.stale() ? Graphics.COLOR_RED : Graphics.COLOR_LT_GRAY);
     }
 }
