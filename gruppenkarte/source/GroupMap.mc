@@ -110,12 +110,12 @@ class GroupMap extends WatchUi.MapView {
         var h = dc.getHeight();
         var target = _g.person(_g.selected);
         if (_g.lat != null && _span > 0) {
-            var me = point(dc, _g.lat, _g.lon);
+            var own = point(dc, _g.lat, _g.lon);
             if (target != null) {
                 var t = point(dc, target.lat, target.lon);
                 dc.setPenWidth(5);
                 dc.setColor(Graphics.COLOR_RED, Graphics.COLOR_TRANSPARENT);
-                dc.drawLine(me[0], me[1], t[0], t[1]);
+                dc.drawLine(own[0], own[1], t[0], t[1]);
                 dc.setPenWidth(1);
             }
             for (var i = 0; i < _g.others.size(); i++) {
@@ -129,9 +129,9 @@ class GroupMap extends WatchUi.MapView {
                 label(dc, xy[0], xy[1] - 30, p.name, color);
             }
             dc.setColor(Graphics.COLOR_BLACK, Graphics.COLOR_TRANSPARENT);
-            dc.fillCircle(me[0], me[1], 11);
+            dc.fillCircle(own[0], own[1], 11);
             dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
-            dc.fillCircle(me[0], me[1], 7);
+            dc.fillCircle(own[0], own[1], 7);
         }
         label(dc, w / 2, (h * 0.10).toNumber(), _g.state, Graphics.COLOR_DK_GRAY);
         if (target != null && _g.lat != null) {
