@@ -1,0 +1,14 @@
+{
+  "rules": {
+    "g": {
+      "$code": {
+        ".read": "$code.length >= 8",
+        "$id": {
+          ".write": "$code.length >= 8",
+          ".validate": "newData.hasChildren(['n','la','lo','t']) && newData.child('n').isString() && newData.child('n').val().length <= 20 && newData.child('la').isNumber() && newData.child('lo').isNumber() && newData.child('t').isNumber()",
+          "$other": { ".validate": "$other === 'n' || $other === 'la' || $other === 'lo' || $other === 't'" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+<resources><strings>
+    <string id="AppName">Gruppenkarte</string>
+    <string id="SetServer">Server (Firebase-Adresse)</string>
+    <string id="SetCode">Gruppencode (mind. 8 Zeichen)</string>
+    <string id="SetName">Dein Name</string>
+</strings></resources>

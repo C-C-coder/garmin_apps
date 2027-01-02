@@ -1,0 +1,48 @@
+name: Gruppenkarte bauen
+on:
+  push:
+    paths: ["gruppenkarte/**", ".github/workflows/gruppenkarte.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  IMAGE: ghcr.io/matco/connectiq-tester:latest
+  KEYFILE: signing/developer_key.der.enc
+jobs:
+  iq:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Serveradresse als Vorgabe einsetzen, falls als Repository-Variable hinterlegt
+      - name: Serveradresse einsetzen
+        env:
+          SERVER: ${{ vars.GRUPPE_SERVER }}
+        run: sed -i "s|@SERVER@|$SERVER|" gruppenkarte/resources/settings.xml
+      # Pruefbuild mit Wegwerf-Schluessel: laeuft auch ohne Secret
+      - name: Code pruefen
+        run: |
+          openssl genrsa 4096 2>/dev/null | openssl pkcs8 -topk8 -outform DER -nocrypt -out "$RUNNER_TEMP/test.der"
+          docker run --rm --entrypoint bash -v "$PWD/gruppenkarte:/app" -v "$RUNNER_TEMP:/keys" -w /app "$IMAGE" \
+            -c 'monkeyc -e -r -w -f monkey.jungle -o /tmp/test.iq -y /keys/test.der'
+      - name: Signiertes Paket bauen
+        env:
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$SIGNING_PASSWORD" ]; then
+            echo "::error::Secret SIGNING_PASSWORD fehlt."
+            exit 1
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:SIGNING_PASSWORD -in "$KEYFILE" -out "$RUNNER_TEMP/developer_key.der"
+          mkdir -p out
+          docker run --rm --entrypoint bash -v "$PWD:/app" -v "$RUNNER_TEMP:/keys" -w /app/gruppenkarte "$IMAGE" \
+            -c 'monkeyc -e -r -w -f monkey.jungle -o /app/out/gruppenkarte.iq -y /keys/developer_key.der'
+          # zweites Paket mit der bisherigen App-ID zum Testen als Beta-App
+          cp -r gruppenkarte "$RUNNER_TEMP/beta"
+          sed -i 's/iq:application id="[0-9a-f]*"/iq:application id="b4a09d6e51c74c0f8a2e93f7c1d85a03"/' "$RUNNER_TEMP/beta/manifest.xml"
+          docker run --rm --entrypoint bash -v "$PWD:/app" -v "$RUNNER_TEMP:/keys" -w /keys/beta "$IMAGE" \
+            -c 'monkeyc -e -r -w -f monkey.jungle -o /app/out/gruppenkarte-beta.iq -y /keys/developer_key.der'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gruppenkarte-uhr
+          path: out/*.iq
+          if-no-files-found: error
